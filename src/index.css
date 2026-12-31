@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: #050408;
+  overflow: hidden;
+  user-select: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.pixel-canvas,
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.font-display {
+  font-family: 'Cinzel', Georgia, serif;
+}
+
+.font-sans-ui {
+  font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+}
+
+.font-mono-ui {
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Subtle gothic scrollbar for customization panels */
+.gothic-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.gothic-scroll::-webkit-scrollbar-track {
+  background: rgba(12, 8, 18, 0.65);
+}
+.gothic-scroll::-webkit-scrollbar-thumb {
+  background: rgba(201, 150, 48, 0.35);
+  border-radius: 3px;
+}
+.gothic-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(201, 150, 48, 0.58);
+}

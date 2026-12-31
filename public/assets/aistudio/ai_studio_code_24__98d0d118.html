@@ -1,0 +1,2357 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Torre Gótica — Pixel Art em 5 Atos</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #050408;
+      overflow: hidden;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #dfd6e6;
+      user-select: none;
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #050408;
+    }
+    canvas#display {
+      width: 100vw;
+      height: 100vh;
+      object-fit: cover;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      display: block;
+    }
+    canvas#display.contain {
+      object-fit: contain;
+    }
+    #hud {
+      position: fixed;
+      right: 14px;
+      bottom: 14px;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 10px;
+      background: rgba(10, 7, 14, 0.88);
+      border: 1px solid #3c2830;
+      border-radius: 6px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(4px);
+      font-size: 11px;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    #hud.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(8px);
+    }
+    .btn {
+      background: #1a131b;
+      color: #e6dce8;
+      border: 1px solid #4a2e34;
+      border-radius: 4px;
+      padding: 4px 8px;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 11px;
+    }
+    .btn:hover {
+      background: #2f1b24;
+      border-color: #b02836;
+    }
+    .btn.active {
+      background: #5c1620;
+      border-color: #e03c34;
+      color: #fff;
+    }
+    .sep {
+      width: 1px;
+      height: 16px;
+      background: #352732;
+      margin: 0 2px;
+    }
+    #frame-label {
+      min-width: 86px;
+      text-align: center;
+      color: #ffb899;
+    }
+    #act-label {
+      color: #d69bb0;
+      padding: 0 4px;
+    }
+    #hint {
+      position: fixed;
+      left: 14px;
+      bottom: 14px;
+      z-index: 15;
+      font-size: 11px;
+      color: rgba(215, 200, 220, 0.58);
+      background: rgba(8, 6, 12, 0.6);
+      padding: 4px 8px;
+      border-radius: 4px;
+      pointer-events: none;
+      transition: opacity 0.3s ease;
+    }
+    #hint.hidden { opacity: 0; }
+    #loading {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #060409;
+      color: #d9b8b0;
+      font-size: 13px;
+      letter-spacing: 0.5px;
+    }
+  </style>
+</head>
+<body>
+  <div id="loading">Gerando os 248 quadros em pixel art...</div>
+  <div id="stage">
+    <canvas id="display" width="384" height="216"></canvas>
+  </div>
+
+  <div id="hint">Atalhos: [F] Tela cheia • [Espaço] Pausar • [←/→] Quadros • [1..5] Ir ao Ato • [H] Ocultar menu</div>
+
+  <div id="hud">
+    <span id="act-label">Ato 1</span>
+    <button class="btn" id="btn-act1" title="Ato 1 (tecla 1)">1</button>
+    <button class="btn" id="btn-act2" title="Ato 2 (tecla 2)">2</button>
+    <button class="btn" id="btn-act3" title="Ato 3 (tecla 3)">3</button>
+    <button class="btn" id="btn-act4" title="Ato 4 (tecla 4)">4</button>
+    <button class="btn" id="btn-act5" title="Ato 5 (tecla 5)">5</button>
+    <div class="sep"></div>
+    <button class="btn" id="btn-prev" title="Quadro anterior (←)">◀</button>
+    <span id="frame-label">001 / 248</span>
+    <button class="btn" id="btn-next" title="Próximo quadro (→)">▶</button>
+    <button class="btn active" id="btn-play">Pausar</button>
+    <div class="sep"></div>
+    <button class="btn" id="btn-fps">12 FPS</button>
+    <button class="btn" id="btn-fit">Preencher</button>
+    <button class="btn" id="btn-full">Tela Cheia</button>
+    <div class="sep"></div>
+    <button class="btn" id="btn-dl-frame">PNG Quadro</button>
+  </div>
+
+  <script>
+    (() => {
+      const W = 384;
+      const H = 216;
+      const TOTAL_FRAMES = 248;
+
+      const BAYER4 = [
+         0,  8,  2, 10,
+        12,  4, 14,  6,
+         3, 11,  1,  9,
+        15,  7, 13,  5
+      ];
+      function bayer(x, y) {
+        return BAYER4[((y & 3) << 2) | (x & 3)] / 16;
+      }
+
+      function makeRng(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function hash2(x, y) {
+        let n = Math.imul(x, 374761393) + Math.imul(y, 668265263);
+        n = (n ^ (n >>> 13)) | 0;
+        n = Math.imul(n, 1274126177);
+        return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+      }
+
+      function valueNoise(x, y) {
+        const xi = Math.floor(x);
+        const yi = Math.floor(y);
+        const xf = x - xi;
+        const yf = y - yi;
+        const u = xf * xf * (3 - 2 * xf);
+        const v = yf * yf * (3 - 2 * yf);
+        const a = hash2(xi, yi);
+        const b = hash2(xi + 1, yi);
+        const c = hash2(xi, yi + 1);
+        const d = hash2(xi + 1, yi + 1);
+        return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+      }
+
+      function hex(h) {
+        const v = parseInt(h.slice(1), 16);
+        return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+      }
+
+      const PAL = {
+        black:      hex('#030205'),
+        silPure:    hex('#040307'),
+        silDeep:    hex('#0a080f'),
+        silCloth:   hex('#120e18'),
+        silEdge:    hex('#17121c'),
+        chainDark:  hex('#08070c'),
+        chainGlint: hex('#2d2636'),
+        chainCold:  hex('#433b4f'),
+        chainRed:   hex('#6e2329'),
+
+        cofWood0:   hex('#120f16'),
+        cofWood1:   hex('#1c1721'),
+        cofWood2:   hex('#28212e'),
+        cofIron0:   hex('#2b2636'),
+        cofIron1:   hex('#3e384c'),
+        cofIron2:   hex('#564f69'),
+
+        tentCore:   hex('#040306'),
+        tentMid:    hex('#110d17'),
+        tentRim:    hex('#231b2e'),
+        riftVoid:   hex('#020104'),
+        riftGlow:   hex('#240e28'),
+        riftEdge:   hex('#3f1538'),
+
+        ornDim:     hex('#541d25'),
+        ornMid:     hex('#912d33'),
+        ornBright:  hex('#d44f3f'),
+        ornGold:    hex('#de8959'),
+        ornSilver:  hex('#846e7b'),
+
+        soilDeep:   hex('#0c0c10'),
+        soilMid:    hex('#131619'),
+        soilBurn:   hex('#0b070b'),
+        soilRut:    hex('#060407'),
+        hazeFar:    hex('#1a1524'),
+        hazeHigh:   hex('#221b2e'),
+
+        flagShadow: hex('#09070c'),
+        flagDark:   hex('#131016'),
+        flagMid:    hex('#1e1922'),
+        flagLight:  hex('#29222e'),
+        flagStep:   hex('#342b3a'),
+
+        bushShadow: hex('#08080c'),
+        bushCore0:  hex('#121916'),
+        bushCore1:  hex('#1a241e'),
+        bushMid:    hex('#243528'),
+        bushLit:    hex('#314732'),
+        bushTip:    hex('#445c3d'),
+        thornDark:  hex('#2b1e1a'),
+        thornLit:   hex('#4e372d'),
+        thornTip:   hex('#705041'),
+        berryDark:  hex('#691924'),
+
+        wither0:    hex('#170d12'),
+        wither1:    hex('#2e131d'),
+        wither2:    hex('#4f1a27'),
+        ashStub:    hex('#1e151a'),
+        sprout0:    hex('#161e18'),
+        sprout1:    hex('#223023'),
+
+        auraDark:   hex('#1f0b21'),
+        auraMid:    hex('#3d122f'),
+        auraCrim:   hex('#69172c'),
+        auraHot:    hex('#961f32'),
+
+        brickAbyss: hex('#0d0606'),
+        brickDeep:  hex('#170c0a'),
+        brickDark:  hex('#22130f'),
+        brickShad:  hex('#2f1a14'),
+        brickMid:   hex('#3d231b'),
+        brickWarm:  hex('#4d2e22'),
+        brickLit:   hex('#5f3b2c'),
+        ironDeep:   hex('#0c0a10'),
+        ironDark:   hex('#15131b'),
+        ironMid:    hex('#25212e'),
+        ironLit:    hex('#383244'),
+
+        vineBark0:  hex('#1b110e'),
+        vineStem:   hex('#2d1d17'),
+        vineBark1:  hex('#422b22'),
+        vineDark:   hex('#111c14'),
+        vineMid:    hex('#1d301f'),
+        vineLit:    hex('#2c472b'),
+        vineTip:    hex('#3f6039'),
+        vineRedRim: hex('#6b2528'),
+
+        redSpill1:  hex('#6b161b'),
+        redDeep:    hex('#8f141c'),
+        redMid:     hex('#cc1f26'),
+        redBright:  hex('#f53d2d'),
+        redHot:     hex('#ff7b47'),
+        redCore:    hex('#ffc880'),
+
+        cloudDark:  hex('#191625'),
+        cloudShad:  hex('#252035'),
+        cloudMid:   hex('#342e49'),
+        cloudLit:   hex('#473f61'),
+        cloudRim:   hex('#5e557c'),
+        cloudRed:   hex('#5a2432')
+      };
+
+      function setPx(buf, x, y, col) {
+        if (x < 0 || x >= W || y < 0 || y >= H) return;
+        const i = (y * W + x) << 2;
+        buf[i] = col[0];
+        buf[i + 1] = col[1];
+        buf[i + 2] = col[2];
+        buf[i + 3] = 255;
+      }
+
+      function mixPx(buf, x, y, col, t) {
+        if (x < 0 || x >= W || y < 0 || y >= H) return;
+        const i = (y * W + x) << 2;
+        const inv = 1 - t;
+        buf[i]     = (buf[i]     * inv + col[0] * t) | 0;
+        buf[i + 1] = (buf[i + 1] * inv + col[1] * t) | 0;
+        buf[i + 2] = (buf[i + 2] * inv + col[2] * t) | 0;
+        buf[i + 3] = 255;
+      }
+
+      function addGlowPx(buf, x, y, col, strength) {
+        if (x < 0 || x >= W || y < 0 || y >= H) return;
+        const i = (y * W + x) << 2;
+        buf[i]     = Math.min(255, buf[i]     + (col[0] * strength) | 0);
+        buf[i + 1] = Math.min(255, buf[i + 1] + (col[1] * strength) | 0);
+        buf[i + 2] = Math.min(255, buf[i + 2] + (col[2] * strength) | 0);
+      }
+
+      // ============================================================
+      // 1. SPRITES PIXEL ART PARA OS ARBUSTOS DE ESPINHOS
+      // ============================================================
+      const BUSH_SPRITES_SMALL = [
+        [
+          '..T...t.',
+          '.tLLMLt.',
+          '.LMMMMD.',
+          'tMMMDDDt',
+          '.DDDDDss',
+          '..sssss.'
+        ],
+        [
+          '.t..T...',
+          '.tHLMMt.',
+          'TLLMMMDs',
+          '.MMMDDDs',
+          '.sDDDDs.',
+          '..ssss..'
+        ],
+        [
+          '...T..t.',
+          '.tLMMLt.',
+          '.LMMbMDs',
+          'tMMMDDDs',
+          '.DDDDss.',
+          '..ssss..'
+        ]
+      ];
+
+      const BUSH_SPRITES_MED = [
+        [
+          '...T....t..',
+          '..tHL..MLt.',
+          '.tLLMMLLMD.',
+          'TLLLMMMMDDt',
+          '.LMMMMDDDDs',
+          '.tMMMDDDDss',
+          '..DDDDDDss.',
+          '...ssssss..'
+        ],
+        [
+          '..t...T....',
+          '.tLML..tT..',
+          '.HLMMMMLLt.',
+          'tLMMMMMDDDt',
+          '.MMMDDDMDss',
+          '.tDDDDDDss.',
+          '..sDDDDss..',
+          '...sssss...'
+        ],
+        [
+          '....T..t...',
+          '..tLLMMMLt.',
+          '.tHLMMbMMDs',
+          '.LLLMMMMDDt',
+          'tLMMMDDDDss',
+          '.DDDDDDDss.',
+          '..sDDDDss..',
+          '...sssss...'
+        ]
+      ];
+
+      const BUSH_SPRITES_LARGE = [
+        [
+          '....T.....t...',
+          '...tHL...MLt..',
+          '..tLLMM.LLMMt.',
+          '.THLLMMMMMMMDs',
+          '.tLLMMMMMMMMDt',
+          'TLLMMMMDDDDDDs',
+          '.tMMMMDDDDDDss',
+          '..DDDDDDDDDss.',
+          '..sDDDDDDDss..',
+          '...ssssssss...'
+        ],
+        [
+          '..t....T......',
+          '.tLML..tH..T..',
+          '.HLLMMtLLMMMt.',
+          'tLLMMMMMMMMDDt',
+          '.LMMMMbMMMMDDs',
+          '.tMMMMDDDDDDss',
+          '..DDDDDDDDDss.',
+          '..sDDDDDDDss..',
+          '...ssssssss...'
+        ],
+        [
+          '.....T...t....',
+          '...tLLMtLLt...',
+          '..tHLLMMMMMLt.',
+          '.tLLLMMMMMMMDs',
+          'TLLMMMMDDDDDDt',
+          '.tMMMMDDDDDDss',
+          '..sDDDDDDDDss.',
+          '...sDDDDDDss..',
+          '....sssssss...'
+        ]
+      ];
+
+      function buildGroundTemplate(hasTower, towerCX, towerBaseY, scale, hazeBottomY) {
+        const buf = new Uint8ClampedArray(W * H * 4);
+        const rx = 56 * scale;
+        const ry = 25 * scale;
+
+        for (let y = 0; y < H; y++) {
+          const distNorm = hazeBottomY > 0 ? Math.max(0, 1 - y / hazeBottomY) : 0;
+          for (let x = 0; x < W; x++) {
+            const n = valueNoise(x * 0.06, y * 0.08);
+            let col = n > 0.54 ? PAL.soilMid : PAL.soilDeep;
+            if (hazeBottomY > 0 && y < hazeBottomY && bayer(x, y) < distNorm * 0.72) {
+              col = y < hazeBottomY * 0.45 ? PAL.hazeHigh : PAL.hazeFar;
+            }
+            if (hasTower) {
+              const dx = (x - towerCX) / rx;
+              const dy = (y - (towerBaseY + 2 * scale)) / ry;
+              const isoR = Math.hypot(dx, dy);
+              if (isoR < 1.0) {
+                const ix = (x - towerCX) + (y - towerBaseY) * 2;
+                const iy = (y - towerBaseY) * 2 - (x - towerCX);
+                const tileStep = Math.max(6, Math.round(12 * scale));
+                const tileX = Math.floor(ix / tileStep);
+                const tileY = Math.floor(iy / tileStep);
+                const edge = (Math.abs(ix % tileStep) < 1) || (Math.abs(iy % tileStep) < 1);
+                const th = hash2(tileX, tileY);
+                if (edge || (isoR > 0.88 && bayer(x, y) < 0.45)) col = PAL.flagDark;
+                else if (th > 0.68) col = PAL.flagLight;
+                else if (th > 0.25) col = PAL.flagMid;
+                else col = PAL.flagDark;
+              }
+            }
+            setPx(buf, x, y, col);
+          }
+        }
+        return buf;
+      }
+
+      // Parede + colunas laterais retas alinhadas da torre colossal (Atos 4 e 5)
+      function isInsideTowerWall4(x, y) {
+        const tCX = 248;
+        const baseY = 128;
+        const adx = Math.abs(x - tCX);
+        const frontHW = 58;
+        const halfW = 116; // Inclui as colunas verticais nos cantos (adx 104..116)
+        if (adx <= halfW) {
+          const isoShiftY = adx > frontHW ? Math.round((adx - frontHW) * 0.36) : 0;
+          if (y <= baseY - isoShiftY) return true;
+        }
+        return false;
+      }
+
+      function buildBushField(hasTower, towerCX, towerBaseY, towerScale, sizeTier, seed, plazaOval) {
+        const rng = makeRng(seed);
+        const bushes = [];
+        const stepY = sizeTier === 0 ? 4 : (sizeTier === 1 ? 5 : 6);
+        const baseStepX = sizeTier === 0 ? 5 : (sizeTier === 1 ? 7 : 9);
+
+        for (let gy = -4; gy <= H + 8; gy += stepY) {
+          const depth = 0.72 + 0.42 * Math.min(1, Math.max(0, gy / H));
+          const stepX = Math.max(4, Math.round(baseStepX * depth));
+
+          for (let gx = -6; gx <= W + 6; gx += stepX) {
+            const x = Math.round(gx + (rng() - 0.5) * 3.5);
+            const y = Math.round(gy + (rng() - 0.5) * 3.0);
+
+            if (plazaOval) {
+              if (isInsideTowerWall4(x, y)) continue;
+              const pdx = (x - plazaOval.cx) / plazaOval.rx;
+              const pdy = (y - plazaOval.cy) / plazaOval.ry;
+              const d = Math.hypot(pdx, pdy);
+              if (d < 0.88) continue;
+              if (d < 1.03 && rng() < 0.58) continue;
+            } else if (hasTower) {
+              const pdx = (x - towerCX) / (46 * towerScale);
+              const pdy = (y - (towerBaseY + 2 * towerScale)) / (20 * towerScale);
+              const plazaDist = Math.hypot(pdx, pdy);
+              if (plazaDist < 0.84) continue;
+              if (plazaDist < 1.04 && rng() < 0.58) continue;
+            }
+
+            let bank = BUSH_SPRITES_SMALL;
+            if (sizeTier === 1) bank = gy < 75 ? BUSH_SPRITES_SMALL : BUSH_SPRITES_MED;
+            if (sizeTier === 2) bank = BUSH_SPRITES_LARGE;
+
+            bushes.push({
+              x, y,
+              sprite: bank[Math.floor(rng() * bank.length)],
+              flipX: rng() < 0.5,
+              phaseOffset: rng() * 0.8,
+              hasTip: rng() < 0.45
+            });
+          }
+        }
+        bushes.sort((a, b) => a.y - b.y || a.x - b.x);
+        return bushes;
+      }
+
+      function drawBushSprite(buf, b, swayX, swayY, state, growthRatio, index) {
+        if (state === 'dead') {
+          if ((index & 1) === 0) {
+            setPx(buf, b.x, b.y, PAL.ashStub);
+            setPx(buf, b.x + 1, b.y - 1, PAL.wither0);
+          }
+          return;
+        }
+
+        const sp = b.sprite;
+        const sh = sp.length;
+        const sw = sp[0].length;
+        const ox = b.x - (sw >> 1);
+        const oy = b.y + swayY - (sh >> 1);
+
+        if (state === 'regrow' && growthRatio < 0.45) {
+          setPx(buf, b.x + swayX, b.y, PAL.sprout0);
+          setPx(buf, b.x + swayX, b.y - 1, PAL.sprout1);
+          if (growthRatio > 0.25) setPx(buf, b.x + 1 + swayX, b.y, PAL.sprout0);
+          return;
+        }
+
+        for (let ry = 0; ry < sh; ry++) {
+          const row = sp[ry];
+          const topShift = ry < (sh >> 1) ? swayX : 0;
+          const shrinkSkip = (state === 'regrow' && growthRatio < 0.82 && (ry === 0 || ry === sh - 1));
+          if (shrinkSkip) continue;
+
+          for (let rx = 0; rx < sw; rx++) {
+            const ch = row[b.flipX ? (sw - 1 - rx) : rx];
+            if (ch === '.') continue;
+            if (state === 'wither' && (ch === 'H' || ch === 'T') && ((rx + ry) & 1)) continue;
+
+            let col;
+            if (state === 'wither') {
+              if (ch === 's') col = PAL.bushShadow;
+              else if (ch === 'T' || ch === 't') col = PAL.wither2;
+              else if (ch === 'H' || ch === 'L') col = PAL.wither2;
+              else if (ch === 'M') col = PAL.wither1;
+              else col = PAL.wither0;
+            } else if (state === 'regrow') {
+              if (ch === 's') col = PAL.bushShadow;
+              else if (ch === 'T' || ch === 't') col = PAL.thornDark;
+              else if (ch === 'H' || ch === 'L') col = PAL.sprout1;
+              else col = PAL.sprout0;
+            } else {
+              if (ch === 's') col = PAL.bushShadow;
+              else if (ch === 'D') col = PAL.bushCore1;
+              else if (ch === 'M') col = PAL.bushMid;
+              else if (ch === 'L') col = PAL.bushLit;
+              else if (ch === 'H') col = b.hasTip ? PAL.bushTip : PAL.bushLit;
+              else if (ch === 't') col = PAL.thornLit;
+              else if (ch === 'T') col = PAL.thornTip;
+              else if (ch === 'b') col = PAL.berryDark;
+              else col = PAL.bushCore0;
+            }
+
+            setPx(buf, ox + rx + topShift, oy + ry, col);
+          }
+        }
+      }
+
+      function applyHaze(buf, hazeBottomY) {
+        for (let y = 0; y < hazeBottomY; y++) {
+          const fog = Math.pow(1 - y / hazeBottomY, 1.5) * 0.72;
+          const fogCol = y < hazeBottomY * 0.45 ? PAL.hazeHigh : PAL.hazeFar;
+          for (let x = 0; x < W; x++) {
+            if (bayer(x, y) < fog) mixPx(buf, x, y, fogCol, 0.7);
+          }
+        }
+      }
+
+      // ============================================================
+      // 2. TORRE GÓTICA DISTANTE (ATOS 1 E 2)
+      // ============================================================
+      function drawDistantWindow(buf, cx, topY, halfW, height, pulse) {
+        const midY = topY + Math.floor(height * 0.36);
+        const botY = topY + height;
+
+        for (let y = topY - 2; y <= botY + 2; y++) {
+          for (let x = cx - halfW - 2; x <= cx + halfW + 2; x++) {
+            const dx = Math.max(0, Math.abs(x - cx) - halfW);
+            const dy = y < topY ? (topY - y) : (y > botY ? (y - botY) : 0);
+            if (dx + dy === 2 || dx + dy === 3) {
+              addGlowPx(buf, x, y, PAL.redSpill1, 0.42 + pulse * 0.14);
+            }
+          }
+        }
+
+        for (let y = topY; y <= botY; y++) {
+          let rowHW = halfW;
+          if (y < midY) {
+            const t = (y - topY) / Math.max(1, midY - topY);
+            rowHW = Math.max(0, Math.round(halfW * t));
+          }
+          for (let dx = -rowHW - 1; dx <= rowHW + 1; dx++) {
+            const x = cx + dx;
+            const adx = Math.abs(dx);
+            if (adx === rowHW + 1 || y === botY) {
+              setPx(buf, x, y, PAL.ironDeep);
+              continue;
+            }
+            if (halfW >= 2 && dx === 0 && y > topY + 1) {
+              setPx(buf, x, y, PAL.ironDark);
+              continue;
+            }
+            const core = (1 - (adx / Math.max(1, rowHW)) * 0.5) + pulse * 0.18;
+            let col = PAL.redMid;
+            if (core > 0.92) col = PAL.redCore;
+            else if (core > 0.72) col = PAL.redHot;
+            else if (core > 0.45) col = PAL.redBright;
+            setPx(buf, x, y, col);
+          }
+        }
+      }
+
+      function drawDistantTower(buf, cx, baseY, s, frame) {
+        const pulse = 0.5 + 0.5 * Math.sin((frame / 24) * Math.PI * 2);
+        const vineSway = Math.sin((frame / 24) * Math.PI * 2 - 1.2) > 0.45 ? 1 : 0;
+
+        const yT0 = Math.round(baseY - 32 * s);
+        const yT1 = Math.round(baseY - 72 * s);
+        const yT2 = Math.round(baseY - 116 * s);
+
+        function halfWAt(y) {
+          if (y >= yT0) return Math.round(26 * s);
+          if (y >= yT1) return Math.round(21 * s);
+          if (y >= yT2) return Math.round(17 * s);
+          return Math.round(14 * s);
+        }
+
+        for (let y = baseY - 2; y <= Math.round(baseY + 14 * s); y++) {
+          const span = Math.round(26 * s + (y - baseY) * 0.9);
+          for (let dx = -Math.round(8 * s); dx <= span; dx++) {
+            mixPx(buf, cx + dx, y, PAL.flagShadow, 0.55);
+          }
+        }
+
+        const buttTop = Math.round(baseY - 35 * s);
+        const buttBot = Math.round(baseY);
+        for (let side = -1; side <= 1; side += 2) {
+          for (let y = buttTop; y <= buttBot; y++) {
+            const t = (y - buttTop) / Math.max(1, buttBot - buttTop);
+            const inner = Math.round(21 * s);
+            const outer = Math.round((26 + t * 11) * s);
+            for (let off = inner; off <= outer; off++) {
+              const x = cx + side * off;
+              if (y > baseY - 4 * s + (outer - off) * 0.4) continue;
+              const isEdge = off === outer || y === buttTop;
+              let col;
+              if (isEdge) col = side < 0 ? PAL.brickLit : PAL.ironDeep;
+              else {
+                const row = Math.floor(y / 3);
+                const mortar = (y % 3 === 0) || ((x + (row & 1) * 2) % 5 === 0);
+                col = mortar ? PAL.brickAbyss : (side < 0 ? PAL.brickMid : PAL.brickDeep);
+              }
+              setPx(buf, x, y, col);
+            }
+          }
+          const px = Math.round(cx + side * 26 * s);
+          const pTop = Math.round(buttTop - 6 * s);
+          for (let py = pTop; py <= buttTop; py++) {
+            const w = Math.floor((py - pTop) / 3);
+            for (let dx = -w; dx <= w; dx++) {
+              setPx(buf, px + dx, py, dx < 0 ? PAL.ironLit : PAL.ironDeep);
+            }
+          }
+        }
+
+        const maxBot = Math.round(baseY + 7 * s);
+        for (let y = 0; y <= maxBot; y++) {
+          const halfW = halfWAt(y);
+          const frontHW = Math.round(halfW * 0.45);
+          const isLedge = Math.abs(y - yT0) <= 1 || Math.abs(y - yT1) <= 1 || Math.abs(y - yT2) <= 1;
+          const underLedge = (y > yT0 + 1 && y <= yT0 + 3) || (y > yT1 + 1 && y <= yT1 + 3) || (y > yT2 + 1 && y <= yT2 + 3);
+
+          for (let dx = -halfW; dx <= halfW; dx++) {
+            const x = cx + dx;
+            const adx = Math.abs(dx);
+            const isoShiftY = adx > frontHW ? Math.round((adx - frontHW) * 0.45) : 0;
+            if (y > maxBot - isoShiftY) continue;
+
+            let face = 0;
+            if (dx < -frontHW) face = -1;
+            else if (dx > frontHW) face = 1;
+
+            if (isLedge) {
+              setPx(buf, x, y, (y & 1) ? PAL.ironDeep : PAL.ironLit);
+              continue;
+            }
+            if (adx === halfW || adx === frontHW) {
+              setPx(buf, x, y, dx < 0 ? PAL.ironLit : PAL.ironDeep);
+              continue;
+            }
+            if (underLedge) {
+              setPx(buf, x, y, PAL.brickAbyss);
+              continue;
+            }
+
+            const brickY = y + (face === -1 ? Math.round((-dx - frontHW) * 0.42) : (face === 1 ? Math.round((dx - frontHW) * 0.42) : 0));
+            const row = Math.floor(brickY / 3);
+            const stagger = (row & 1) * 3;
+            const brickX = Math.floor((x + stagger) / 6);
+            const isMortar = (brickY % 3 === 0) || ((x + stagger) % 6 === 0);
+            const bVar = hash2(brickX, row);
+
+            let col;
+            if (isMortar) col = PAL.brickAbyss;
+            else if (face === -1) col = bVar > 0.6 ? PAL.brickLit : PAL.brickWarm;
+            else if (face === 0) col = bVar > 0.6 ? PAL.brickWarm : PAL.brickMid;
+            else col = bVar > 0.6 ? PAL.brickDark : PAL.brickDeep;
+
+            setPx(buf, x, y, col);
+          }
+        }
+
+        const ledges = [
+          { y: yT0, hw: Math.round(23 * s) },
+          { y: yT1, hw: Math.round(19 * s) },
+          { y: yT2, hw: Math.round(16 * s) }
+        ];
+        for (const lg of ledges) {
+          if (lg.y < 3) continue;
+          for (const side of [-1, 1]) {
+            const px = cx + side * lg.hw;
+            const top = Math.round(lg.y - 5 * s);
+            for (let sy = top; sy <= lg.y; sy++) {
+              const w = Math.floor((sy - top) / 3);
+              for (let dx = -w; dx <= w; dx++) {
+                setPx(buf, px + dx, sy, dx < 0 ? PAL.ironLit : PAL.ironDeep);
+              }
+            }
+          }
+        }
+
+        drawDistantWindow(buf, cx, Math.round(baseY - 21 * s), Math.max(2, Math.round(3.5 * s)), Math.round(18 * s), pulse);
+        drawDistantWindow(buf, Math.round(cx - 15 * s), Math.round(baseY - 22 * s), 1, Math.round(12 * s), pulse * 0.9);
+        drawDistantWindow(buf, Math.round(cx + 15 * s), Math.round(baseY - 22 * s), 1, Math.round(12 * s), pulse * 0.9);
+
+        drawDistantWindow(buf, Math.round(cx - 4 * s), Math.round(yT0 - 29 * s), 1, Math.round(15 * s), pulse);
+        drawDistantWindow(buf, Math.round(cx + 4 * s), Math.round(yT0 - 29 * s), 1, Math.round(15 * s), pulse);
+
+        drawDistantWindow(buf, cx, Math.round(yT1 - 30 * s), Math.max(1, Math.round(2 * s)), Math.round(17 * s), pulse);
+
+        let topWinY = Math.round(yT2 - 26 * s);
+        while (topWinY > -12) {
+          drawDistantWindow(buf, Math.round(cx - 3 * s), topWinY, 1, Math.round(13 * s), pulse);
+          drawDistantWindow(buf, Math.round(cx + 3 * s), topWinY, 1, Math.round(13 * s), pulse);
+          topWinY -= Math.round(28 * s);
+        }
+
+        const vineCols = [
+          { sx: -26, sy: 0, dir: 1, steps: 24 },
+          { sx: 24,  sy: 0, dir: -1, steps: 20 },
+          { sx: -16, sy: 2, dir: 1, steps: 30 }
+        ];
+        for (const vp of vineCols) {
+          let vx = cx + vp.sx * s;
+          let vy = baseY + vp.sy * s;
+          for (let k = 0; k < vp.steps; k++) {
+            vy -= 1.4 * s;
+            vx += vp.dir * (0.3 + Math.sin(k * 0.4) * 0.4) * s;
+            const ix = Math.round(vx);
+            const iy = Math.round(vy);
+            setPx(buf, ix, iy, PAL.vineStem);
+            if (k % 3 === 0) {
+              setPx(buf, ix - 1 + (k > 12 ? vineSway : 0), iy, PAL.vineLit);
+              setPx(buf, ix + 1, iy + 1, PAL.vineDark);
+            }
+          }
+        }
+      }
+
+      // ============================================================
+      // 3. NUVENS
+      // ============================================================
+      function makeClouds(seed, countBack, countFront, cx, yMin, yMax) {
+        const rng = makeRng(seed);
+        const back = [];
+        const front = [];
+        for (let i = 0; i < countBack; i++) {
+          back.push({
+            x: rng() * W,
+            y: yMin + rng() * (yMax - yMin),
+            rx: 13 + rng() * 24,
+            ry: 4 + rng() * 7,
+            phase: rng(),
+            drift: 7 + rng() * 8,
+            seed: i
+          });
+        }
+        for (let i = 0; i < countFront; i++) {
+          front.push({
+            x: cx + (rng() - 0.5) * 82,
+            y: yMin + 10 + rng() * Math.max(8, (yMax - yMin) * 0.55),
+            rx: 8 + rng() * 13,
+            ry: 3 + rng() * 4,
+            phase: rng(),
+            drift: 8 + rng() * 7,
+            seed: i + 100
+          });
+        }
+        return { back, front };
+      }
+
+      function drawCloudLayer(buf, puffs, towerCX, frame, loopLen, isFront) {
+        for (let i = 0; i < puffs.length; i++) {
+          const p = puffs[i];
+          const life = ((frame / loopLen) + p.phase) % 1;
+          const density = Math.sin(life * Math.PI);
+          if (density < 0.08) continue;
+
+          const cx = Math.round(p.x + (life - 0.5) * p.drift);
+          const cy = Math.round(p.y + Math.sin(life * Math.PI * 2) * 1);
+          const rx = Math.round(p.rx);
+          const ry = Math.round(p.ry);
+
+          for (let dy = -ry; dy <= ry; dy++) {
+            const ny = dy / ry;
+            for (let dx = -rx; dx <= rx; dx++) {
+              const nx = dx / rx;
+              const d = nx * nx + ny * ny;
+              if (d > 1) continue;
+              const px = cx + dx;
+              const py = cy + dy;
+              if (px < 0 || px >= W || py < 0 || py >= H) continue;
+
+              const edgeFade = (1 - d) * density * (isFront ? 0.9 : 1.05);
+              const n = valueNoise(px * 0.11 + p.seed, py * 0.16);
+              const threshold = edgeFade * (0.65 + n * 0.55);
+              if (bayer(px, py) > threshold) continue;
+
+              let col;
+              if (ny < -0.35) col = threshold > 0.72 ? PAL.cloudRim : PAL.cloudLit;
+              else if (ny < 0.15) col = PAL.cloudMid;
+              else if (ny < 0.55) col = PAL.cloudShad;
+              else col = PAL.cloudDark;
+
+              if (Math.abs(px - towerCX) < 24 && ny > 0.1 && bayer(px + 1, py) < 0.42) {
+                col = PAL.cloudRed;
+              }
+              mixPx(buf, px, py, col, isFront ? 0.78 : 0.85);
+            }
+          }
+        }
+      }
+
+      // ============================================================
+      // 4. PERSONAGENS, CORRENTES, CAIXÃO E TENTÁCULOS
+      // ============================================================
+      function drawFilledEllipse(buf, cx, cy, rx, ry, col) {
+        for (let dy = -ry; dy <= ry; dy++) {
+          for (let dx = -rx; dx <= rx; dx++) {
+            if ((dx * dx) / Math.max(1, rx * rx) + (dy * dy) / Math.max(1, ry * ry) <= 1) {
+              setPx(buf, Math.round(cx + dx), Math.round(cy + dy), col);
+            }
+          }
+        }
+      }
+
+      function drawBlackSilhouettePerson(buf, x, y, stridePhase, pullLean) {
+        const px = Math.round(x);
+        const py = Math.round(y);
+        const bob = Math.abs(Math.sin(stridePhase)) > 0.72 ? -1 : 0;
+        const legSwing = Math.round(Math.sin(stridePhase) * 2.0);
+
+        drawFilledEllipse(buf, px + 1, py + 1, 4, 2, PAL.soilRut);
+
+        const leg1X = px + legSwing;
+        const leg2X = px - legSwing;
+        for (let ly = -4; ly <= 0; ly++) {
+          setPx(buf, leg1X, py + ly, PAL.silPure);
+          setPx(buf, leg1X - 1, py + ly, PAL.silPure);
+          setPx(buf, leg2X, py + ly, PAL.silPure);
+          setPx(buf, leg2X + 1, py + ly, PAL.silPure);
+        }
+
+        for (let ty = -11; ty <= -4; ty++) {
+          const t = (ty + 11) / 7;
+          const lean = Math.round((1 - t) * pullLean);
+          const hw = ty < -8 ? 3 : 2;
+          for (let dx = -hw; dx <= hw; dx++) {
+            setPx(buf, px + dx + lean, py + ty + bob, PAL.silPure);
+          }
+        }
+
+        const headX = px + pullLean + 1;
+        const headY = py - 13 + bob;
+        drawFilledEllipse(buf, headX, headY, 2, 2, PAL.silPure);
+        setPx(buf, headX - 1, headY - 2, PAL.silPure);
+
+        for (let b = 0; b <= 3; b++) {
+          setPx(buf, px + pullLean - b, py - 8 + bob + Math.floor(b * 0.6), PAL.silPure);
+        }
+      }
+
+      function drawChain(buf, x0, y0, x1, y1, sagExtra, lightLevel, coldMode) {
+        const dist = Math.hypot(x1 - x0, y1 - y0);
+        const steps = Math.max(4, Math.ceil(dist));
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const sag = Math.sin(t * Math.PI) * (2.6 + sagExtra);
+          const px = Math.round(x0 + (x1 - x0) * t);
+          const py = Math.round(y0 + (y1 - y0) * t + sag);
+          let col = PAL.chainDark;
+          if (i % 3 === 1) {
+            if (coldMode) col = PAL.chainCold;
+            else col = lightLevel > 0.35 ? PAL.chainRed : PAL.chainGlint;
+          }
+          setPx(buf, px, py, col);
+          if (i % 3 === 0) setPx(buf, px, py + 1, PAL.chainDark);
+        }
+      }
+
+      function drawLargeCoffin(buf, cx, cy, ux, uy, nx, ny, bounce, halfLen, maxW, height, redGlow, detailReveal, scaleFactor) {
+        const s = scaleFactor === undefined ? 1 : scaleFactor;
+        if (s <= 0.05) return;
+        const hLen = halfLen * s;
+        const mW = maxW * s;
+        const hgt = Math.max(2, Math.round(height * s));
+        const by = cy + bounce;
+
+        for (let a = -hLen - 1; a <= hLen + 1; a++) {
+          const shoulder = hLen * 0.33;
+          const w = a < shoulder
+            ? (mW * 0.48) + ((a + hLen) / (hLen + shoulder)) * (mW * 0.52)
+            : mW - ((a - shoulder) / (hLen - shoulder)) * (mW * 0.52);
+          for (let b = -w - 1; b <= w + 1; b++) {
+            setPx(buf, Math.round(cx + a * ux + b * nx + 1), Math.round(by + a * uy + b * ny + 2), PAL.soilRut);
+          }
+        }
+
+        for (let h = 0; h <= hgt; h++) {
+          for (let a = -hLen; a <= hLen; a += 0.5) {
+            const shoulder = hLen * 0.33;
+            const w = a < shoulder
+              ? (mW * 0.48) + ((a + hLen) / (hLen + shoulder)) * (mW * 0.52)
+              : mW - ((a - shoulder) / (hLen - shoulder)) * (mW * 0.52);
+            for (let b = -w; b <= w; b += 0.5) {
+              const px = Math.round(cx + a * ux + b * nx);
+              const py = Math.round(by + a * uy + b * ny - h);
+              let col = PAL.silPure;
+
+              if (h === hgt) {
+                const isRim = Math.abs(b) > w - 0.85 || Math.abs(a) > hLen - 0.85;
+                const isCrossLong = Math.abs(b) < 0.72 && a > -hLen * 0.68 && a < hLen * 0.68;
+                const isCrossBar = Math.abs(a - hLen * 0.22) < 0.72 && Math.abs(b) < w * 0.6;
+                const isIronBand = (Math.abs(a + hLen * 0.45) < 0.9 || Math.abs(a - hLen * 0.55) < 0.9);
+                const isWoodPlank = Math.abs(Math.abs(b) - w * 0.48) < 0.5;
+                const isRivet = isIronBand && (Math.abs(Math.abs(b) - w * 0.72) < 0.65);
+
+                if (redGlow > 0.12) {
+                  const frontLit = a > 0 || b < 0;
+                  if (isRim && frontLit) col = redGlow > 0.65 ? PAL.ornMid : PAL.ornDim;
+                  else if (isRim) col = PAL.silEdge;
+                  else if (isCrossLong || isCrossBar) col = redGlow > 0.55 ? PAL.ornMid : PAL.ornDim;
+                  else col = PAL.silDeep;
+                } else if (detailReveal > 0.05) {
+                  if (isRivet) col = PAL.cofIron2;
+                  else if (isCrossLong || isCrossBar) col = PAL.cofIron2;
+                  else if (isIronBand) col = PAL.cofIron1;
+                  else if (isRim) col = (a > 0 || b < 0) ? PAL.cofIron1 : PAL.cofIron0;
+                  else if (isWoodPlank) col = PAL.cofWood0;
+                  else col = ((Math.floor(b + 20) & 1) === 0) ? PAL.cofWood2 : PAL.cofWood1;
+                } else if (isRim) {
+                  col = PAL.silEdge;
+                }
+              } else {
+                if (redGlow > 0.25 && a > hLen - 1.5 && h > hgt - 3) {
+                  col = PAL.ornDim;
+                } else if (detailReveal > 0.15) {
+                  const isSideBand = (Math.abs(a + hLen * 0.45) < 0.9 || Math.abs(a - hLen * 0.55) < 0.9);
+                  const isRing = Math.abs(a - hLen * 0.92) < 0.8 && h >= 2 && h <= 4;
+                  if (isRing) col = PAL.cofIron2;
+                  else if (isSideBand) col = PAL.cofIron0;
+                  else if (h >= hgt - 2) col = PAL.cofWood1;
+                  else col = PAL.cofWood0;
+                }
+              }
+              setPx(buf, px, py, col);
+            }
+          }
+        }
+      }
+
+      function drawOccultistFigure(buf, x, y, stridePhase, moving, lightLevel, facingBack) {
+        const px = Math.round(x);
+        const py = Math.round(y);
+        const bob = moving && Math.abs(Math.sin(stridePhase)) > 0.72 ? -1 : 0;
+        const hemSway = moving ? Math.round(Math.sin(stridePhase) * 1.2) : 0;
+        const leanDir = facingBack ? -2 : 2;
+
+        drawFilledEllipse(buf, px + 1, py + 1, 5, 3, PAL.soilRut);
+
+        for (let ty = -13; ty <= 0; ty++) {
+          const t = (ty + 13) / 13;
+          const hw = Math.round(3.5 + t * 2.4);
+          const lean = Math.round((1 - t) * leanDir);
+          const trail = t > 0.65 ? hemSway : 0;
+
+          for (let dx = -hw; dx <= hw; dx++) {
+            const rx = px + dx + lean + trail;
+            const ry = py + ty + bob;
+            let col = PAL.silPure;
+            if (dx >= 1 && ty > -9 && (dx === 2 || dx === 3)) col = PAL.silDeep;
+
+            if (dx >= hw - 1 && lightLevel > 0.15) {
+              col = lightLevel > 0.65 ? PAL.ornMid : PAL.ornDim;
+            } else if (ty >= -2 && ((dx + ty) & 1) === 0 && dx >= -1 && lightLevel > 0.22) {
+              col = lightLevel > 0.65 ? PAL.ornGold : PAL.ornDim;
+            } else if (dx === 1 && ty >= -8 && ty <= -2 && lightLevel > 0.2) {
+              col = (ty % 2 === 0) ? (lightLevel > 0.7 ? PAL.ornBright : PAL.ornMid) : PAL.ornDim;
+            }
+            setPx(buf, rx, ry, col);
+          }
+        }
+
+        for (let ty = -15; ty <= -9; ty++) {
+          const t = (ty + 15) / 6;
+          const hw = Math.round(3.5 + t * 2.4);
+          for (let dx = -hw; dx <= hw; dx++) {
+            const rx = px + dx + leanDir;
+            const ry = py + ty + bob;
+            let col = dx < 0 ? PAL.silPure : PAL.silCloth;
+
+            const isCross = (dx === 2 && ty >= -14 && ty <= -10) || (ty === -12 && dx >= 1 && dx <= 3);
+            const isMedallion = (ty === -12 && (dx === 4 || dx === -2));
+            const isTrim = (ty === -9 && dx >= 0 && ((dx & 1) === 0));
+
+            if (isCross && lightLevel > 0.25) col = lightLevel > 0.68 ? PAL.ornGold : PAL.ornBright;
+            else if (isMedallion && lightLevel > 0.2) col = dx > 0 ? PAL.ornBright : PAL.ornSilver;
+            else if (isTrim && lightLevel > 0.25) col = PAL.ornMid;
+            else if (dx === hw && lightLevel > 0.15) col = lightLevel > 0.6 ? PAL.ornMid : PAL.ornDim;
+
+            setPx(buf, rx, ry, col);
+          }
+        }
+
+        for (let ty = -21; ty <= -14; ty++) {
+          const t = (ty + 21) / 7;
+          const hw = ty < -18 ? Math.max(0, ty + 21) : Math.round(2 + t * 2.0);
+          for (let dx = -hw; dx <= hw; dx++) {
+            const rx = px + dx + leanDir;
+            const ry = py + ty + bob;
+            let col = PAL.silPure;
+            if (dx === hw && lightLevel > 0.15) col = lightLevel > 0.65 ? PAL.ornBright : PAL.ornMid;
+            else if (ty === -21 || (ty < -18 && dx === 0)) col = lightLevel > 0.5 ? PAL.ornDim : PAL.silEdge;
+            setPx(buf, rx, ry, col);
+          }
+        }
+
+        if (!facingBack) {
+          for (let b = 0; b <= 4; b++) {
+            setPx(buf, px + 1 - b, py - 10 + bob + Math.floor(b * 0.6), PAL.silPure);
+          }
+        }
+      }
+
+      function drawTentacle(buf, x0, y0, x1, y1, reach, bendSign, timePhase, rStart, rEnd) {
+        if (reach <= 0.02) return;
+        const steps = 32;
+        const maxS = Math.max(1, Math.floor(steps * Math.min(1, reach)));
+
+        for (let s = 0; s <= maxS; s++) {
+          const t = s / steps;
+          const wave = Math.sin(t * Math.PI * 2.2 - timePhase) * (5 * Math.sin(t * Math.PI)) * bendSign;
+          const arch = Math.sin(t * Math.PI) * 8 * bendSign;
+          const bx = x0 + (x1 - x0) * t + wave + arch * 0.3;
+          const by = y0 + (y1 - y0) * t - Math.sin(t * Math.PI) * 5 + wave * 0.3;
+
+          const rad = rStart + (rEnd - rStart) * (s / Math.max(1, maxS));
+          const ir = Math.ceil(rad);
+
+          for (let dy = -ir; dy <= ir; dy++) {
+            for (let dx = -ir; dx <= ir; dx++) {
+              const d = Math.hypot(dx, dy);
+              if (d <= rad) {
+                const px = Math.round(bx + dx);
+                const py = Math.round(by + dy);
+                let col = PAL.tentCore;
+                if (dx < -rad * 0.3 || dy < -rad * 0.3) col = PAL.tentRim;
+                else if (d > rad * 0.65) col = PAL.tentMid;
+                setPx(buf, px, py, col);
+              }
+            }
+          }
+        }
+      }
+
+      // ============================================================
+      // 5. TORRE COLOSSAL DO ATO 4 E ATO 5 (COLUNAS RETAS + TIJOLOS QUE SE ABREM)
+      // ============================================================
+      const ACT4_PLAZA = { cx: 220, cy: 158, rx: 146, ry: 46 };
+
+      function drawVineBranch4(buf, sx, sy, steps, dir, hasBerries, nearLight) {
+        let vx = sx;
+        let vy = sy;
+        for (let k = 0; k < steps; k++) {
+          vy -= 1.3;
+          vx += dir * (0.22 + Math.sin(k * 0.35) * 0.48);
+          const ix = Math.round(vx);
+          const iy = Math.round(vy);
+          setPx(buf, ix, iy, PAL.vineBark1);
+          setPx(buf, ix + 1, iy, PAL.vineStem);
+          setPx(buf, ix + 1, iy + 1, PAL.vineBark0);
+
+          if (k % 3 === 1) {
+            const side = (k & 1) ? 1 : -1;
+            const lx = ix + side * 2;
+            const ly = iy;
+            setPx(buf, lx, ly - 1, PAL.vineTip);
+            setPx(buf, lx, ly, nearLight && side < 0 ? PAL.vineRedRim : PAL.vineLit);
+            setPx(buf, lx + side, ly, PAL.vineMid);
+            setPx(buf, lx, ly + 1, PAL.vineDark);
+            setPx(buf, lx + side, ly + 1, PAL.vineDark);
+            if (hasBerries && k % 9 === 4) {
+              setPx(buf, lx, ly + 1, PAL.berryDark);
+            }
+          }
+        }
+      }
+
+      function buildAct4StaticScene() {
+        const buf = new Uint8ClampedArray(W * H * 4);
+        const tCX = 248;
+        const baseY = 128;
+
+        for (let y = 0; y < H; y++) {
+          for (let x = 0; x < W; x++) {
+            const n = valueNoise(x * 0.04, y * 0.055);
+            let col = n > 0.52 ? PAL.soilMid : PAL.soilDeep;
+
+            const dx = (x - ACT4_PLAZA.cx) / ACT4_PLAZA.rx;
+            const dy = (y - ACT4_PLAZA.cy) / ACT4_PLAZA.ry;
+            const isoR = Math.hypot(dx, dy);
+
+            if (isoR < 1.0 && y >= 112) {
+              const ix = (x - ACT4_PLAZA.cx) + (y - ACT4_PLAZA.cy) * 2;
+              const iy = (y - ACT4_PLAZA.cy) * 2 - (x - ACT4_PLAZA.cx);
+              const tileStep = 18;
+              const tileX = Math.floor(ix / tileStep);
+              const tileY = Math.floor(iy / tileStep);
+              const edge = (Math.abs(ix % tileStep) < 1) || (Math.abs(iy % tileStep) < 1);
+              const crack = valueNoise(x * 0.16, y * 0.16) > 0.78 && hash2(x, y) > 0.5;
+              const th = hash2(tileX, tileY);
+
+              if (edge || crack || (isoR > 0.9 && bayer(x, y) < 0.45)) col = PAL.flagDark;
+              else if (th > 0.68) col = PAL.flagLight;
+              else if (th > 0.24) col = PAL.flagMid;
+              else col = PAL.flagDark;
+            }
+            setPx(buf, x, y, col);
+          }
+        }
+
+        // Sombra projetada da torre e colunas no pátio
+        for (let y = 108; y <= baseY + 30; y++) {
+          const t = Math.max(0, (y - baseY + 4) / 34);
+          const leftReach = Math.round(122 - t * 14);
+          const rightReach = Math.round(372 + t * 14);
+          for (let x = leftReach; x <= rightReach; x++) {
+            const nearWall = y < baseY + 10;
+            const underPier = (x < 166 || x > 328);
+            if (nearWall || underPier || ((x + y) & 1) === 0) {
+              mixPx(buf, x, y, PAL.flagShadow, nearWall ? 0.72 : 0.45);
+            }
+          }
+        }
+
+        // Corpo principal + colunas laterais verticais retas (sem ângulo estranho)
+        const halfW = 116;
+        const frontHW = 58;
+
+        for (let y = 0; y <= baseY; y++) {
+          const isCornice = (y >= 16 && y <= 20);
+          const underCorniceShadow = (y >= 21 && y <= 25);
+
+          for (let dx = -halfW; dx <= halfW; dx++) {
+            const x = tCX + dx;
+            const adx = Math.abs(dx);
+            const isoShiftY = adx > frontHW ? Math.round((adx - frontHW) * 0.36) : 0;
+            const botY = baseY - isoShiftY;
+            if (y > botY) continue;
+
+            let face = 0;
+            if (dx < -frontHW) face = -1;
+            else if (dx > frontHW) face = 1;
+
+            if (isCornice) {
+              const isBracket = (y >= 18) && (Math.abs(dx) % 8 <= 2);
+              let col = PAL.ironMid;
+              if (y === 16) col = PAL.ironLit;
+              else if (y === 20 || (y >= 18 && !isBracket)) col = PAL.ironDeep;
+              setPx(buf, x, y, col);
+              continue;
+            }
+
+            // Colunas verticais retas nas extremidades (adx 104..116)
+            if (adx >= 104) {
+              const isPierEdge = (adx === 104 || adx === 105 || adx >= 115);
+              const isTierRing = (y === 54 || y === 55);
+              if (isPierEdge || isTierRing) {
+                const lit = (dx < 0 && adx === 115) || (dx > 0 && adx === 104) || isTierRing;
+                setPx(buf, x, y, lit ? PAL.ironLit : PAL.ironDark);
+              } else {
+                const row = Math.floor(y / 4);
+                const mortar = (y % 4 === 0) || ((x + (row & 1) * 4) % 8 === 0);
+                let col = mortar ? PAL.brickAbyss : (dx < 0 ? PAL.brickMid : PAL.brickDeep);
+                if (botY - y < 6) col = PAL.brickDeep;
+                setPx(buf, x, y, col);
+              }
+              continue;
+            }
+
+            const isRibCorner = (adx === frontHW || adx === frontHW + 1);
+            const isInnerPilaster = (adx === 31 || adx === 32);
+            if (isRibCorner || isInnerPilaster) {
+              const litSide = (dx < 0 && (adx === frontHW + 1 || adx === 32)) || (dx > 0 && adx === 31);
+              setPx(buf, x, y, litSide ? PAL.ironLit : (face === 1 ? PAL.ironDeep : PAL.ironDark));
+              continue;
+            }
+
+            if (underCorniceShadow) {
+              setPx(buf, x, y, y <= 22 ? PAL.brickAbyss : PAL.brickDeep);
+              continue;
+            }
+
+            const inBlindArch = (y >= 34 && y <= 112) && (adx >= 35 && adx <= 41);
+            if (inBlindArch && (adx === 35 || adx === 41 || y === 34)) {
+              setPx(buf, x, y, PAL.brickAbyss);
+              continue;
+            }
+
+            const brickY = y + (face === -1 ? Math.round((-dx - frontHW) * 0.36) : (face === 1 ? Math.round((dx - frontHW) * 0.36) : 0));
+            const row = Math.floor(brickY / 4);
+            const stagger = (row & 1) * 5;
+            const brickX = Math.floor((x + stagger) / 10);
+            const isMortar = (brickY % 4 === 0) || ((x + stagger) % 10 === 0);
+            const bVar = hash2(brickX, row);
+
+            let col;
+            if (isMortar) col = PAL.brickAbyss;
+            else if (face === -1) col = bVar > 0.65 ? PAL.brickLit : (bVar > 0.28 ? PAL.brickWarm : PAL.brickMid);
+            else if (face === 0) col = bVar > 0.7 ? PAL.brickWarm : (bVar > 0.3 ? PAL.brickMid : PAL.brickShad);
+            else col = bVar > 0.65 ? PAL.brickDark : PAL.brickDeep;
+
+            const distBottom = botY - y;
+            if (distBottom < 7) {
+              col = distBottom < 3 ? PAL.brickAbyss : PAL.brickDeep;
+            } else if (Math.abs(adx - frontHW) <= 3 || Math.abs(adx - 32) <= 2) {
+              if (face === 1 || dx > 0) col = PAL.brickDeep;
+            }
+
+            setPx(buf, x, y, col);
+          }
+        }
+
+        // Escadaria de pedra gótica diante do portal
+        for (let step = 0; step < 3; step++) {
+          const syTop = 125 + step * 4;
+          const syBot = syTop + 4;
+          const sw = 26 + step * 6;
+          for (let y = syTop; y < syBot; y++) {
+            for (let dx = -sw; dx <= sw; dx++) {
+              const x = tCX + dx;
+              const isEdge = y === syTop || Math.abs(dx) === sw;
+              const isRise = y === syBot - 1;
+              setPx(buf, x, y, isEdge ? PAL.flagStep : (isRise ? PAL.flagShadow : PAL.flagLight));
+            }
+          }
+        }
+
+        // Arquivoltas do Portal Monumental
+        for (let ring = 0; ring < 3; ring++) {
+          const rTop = 46 - ring * 3;
+          const rHW = 17 + ring * 3;
+          const rMid = 72;
+          for (let y = rTop; y <= 124; y++) {
+            let rowHW = rHW;
+            if (y < rMid) {
+              const t = (y - rTop) / Math.max(1, rMid - rTop);
+              rowHW = Math.max(0, Math.round(rHW * Math.pow(t, 0.72)));
+            }
+            for (const side of [-1, 1]) {
+              const rx = tCX + side * rowHW;
+              setPx(buf, rx, y, ring === 1 ? PAL.ironLit : PAL.ironDeep);
+              if (ring === 2) setPx(buf, rx + side, y, PAL.brickAbyss);
+            }
+          }
+        }
+
+        // Vinhas subindo pelas colunas retas e parede
+        drawVineBranch4(buf, 138, 108, 44,  1, true,  false);
+        drawVineBranch4(buf, 174, 114, 38,  1, false, true);
+        drawVineBranch4(buf, 206, 124, 22, -1, true,  true);
+        drawVineBranch4(buf, 316, 122, 52, -1, true,  true);
+        drawVineBranch4(buf, 356, 106, 40, -1, false, false);
+
+        return buf;
+      }
+
+      function drawDetailedLancetWindow4(buf, cx, topY, halfW, height, pulse) {
+        const midY = topY + Math.floor(height * 0.28);
+        const botY = topY + height;
+
+        for (let dx = -halfW - 3; dx <= halfW + 3; dx++) {
+          setPx(buf, cx + dx, botY + 1, PAL.ironLit);
+          setPx(buf, cx + dx, botY + 2, PAL.ironMid);
+          setPx(buf, cx + dx, botY + 3, PAL.brickAbyss);
+          setPx(buf, cx + dx, botY + 4, PAL.brickAbyss);
+        }
+
+        for (let y = topY - 4; y <= botY + 3; y++) {
+          for (let x = cx - halfW - 5; x <= cx + halfW + 5; x++) {
+            const dx = Math.max(0, Math.abs(x - cx) - halfW);
+            const dy = y < topY ? (topY - y) : (y > botY ? (y - botY) : 0);
+            const d = Math.hypot(dx, dy);
+            if (d > 0 && d <= 5) {
+              const str = (1 - d / 5) * (0.42 + pulse * 0.14);
+              if (bayer(x, y) < str * 1.2) addGlowPx(buf, x, y, PAL.redSpill1, str * 0.85);
+            }
+          }
+        }
+
+        for (let y = topY; y <= botY; y++) {
+          let rowHW = halfW;
+          if (y < midY) {
+            const t = (y - topY) / Math.max(1, midY - topY);
+            rowHW = Math.max(0, Math.round(halfW * Math.pow(t, 0.72)));
+          }
+          for (let dx = -rowHW - 2; dx <= rowHW + 2; dx++) {
+            const x = cx + dx;
+            const adx = Math.abs(dx);
+            if (adx === rowHW + 2) {
+              setPx(buf, x, y, PAL.ironLit);
+              continue;
+            }
+            if (adx === rowHW + 1 || y === botY) {
+              setPx(buf, x, y, PAL.ironDeep);
+              continue;
+            }
+            const isMullion = (dx === 0 && y > topY + 3) || ((Math.abs(dx) + y) % 6 === 0 && y > midY);
+            if (isMullion) {
+              setPx(buf, x, y, PAL.ironDark);
+              continue;
+            }
+            const distC = adx / Math.max(1, rowHW);
+            const core = (1 - distC * 0.55) + pulse * 0.18;
+            let col = PAL.redMid;
+            if (core > 0.92) col = PAL.redCore;
+            else if (core > 0.74) col = PAL.redHot;
+            else if (core > 0.50) col = PAL.redBright;
+            setPx(buf, x, y, col);
+          }
+        }
+      }
+
+      function drawColossalPortalAndGlow4(buf, localFrame, spillIntensity) {
+        const pulse = 0.5 + 0.5 * Math.sin(localFrame * 0.25);
+        const vineSway = Math.sin(localFrame * 0.22) > 0.35 ? 1 : 0;
+        const tCX = 248;
+
+        const pTop = 50;
+        const pMid = 74;
+        const pBot = 124;
+        const pHW = 15;
+
+        for (let y = pTop; y <= pBot; y++) {
+          let rowHW = pHW;
+          if (y < pMid) {
+            const t = (y - pTop) / Math.max(1, pMid - pTop);
+            rowHW = Math.max(0, Math.round(pHW * Math.pow(t, 0.72)));
+          }
+          for (let dx = -rowHW; dx <= rowHW; dx++) {
+            const x = tCX + dx;
+            const adx = Math.abs(dx);
+            const inTympanum = y < 74;
+            const isRose = inTympanum && Math.abs(Math.hypot(dx, y - 64) - 5.5) < 1.1;
+            const isArchBar = (y === 74) || (!inTympanum && (adx === 6 || adx === 12 || (y === 98 && (adx & 1) === 0)));
+
+            if (isRose || isArchBar) {
+              setPx(buf, x, y, PAL.ironDeep);
+              continue;
+            }
+            const distC = adx / Math.max(1, rowHW);
+            const vertC = Math.abs((y - 94) / 36);
+            const core = (1 - distC * 0.55) * (1 - vertC * 0.38) + pulse * 0.16;
+
+            let col = PAL.redDeep;
+            if (core > 0.88) col = PAL.redCore;
+            else if (core > 0.70) col = PAL.redHot;
+            else if (core > 0.48) col = PAL.redBright;
+            else if (core > 0.25) col = PAL.redMid;
+            setPx(buf, x, y, col);
+          }
+        }
+
+        drawDetailedLancetWindow4(buf, tCX - 46, 32, 6, 56, pulse * 0.92);
+        drawDetailedLancetWindow4(buf, tCX + 46, 32, 6, 56, pulse * 0.92);
+        drawDetailedLancetWindow4(buf, tCX - 16, -10, 4, 22, pulse);
+        drawDetailedLancetWindow4(buf, tCX + 16, -10, 4, 22, pulse);
+
+        const hangingSpots = [
+          { x: 184, y: 21, len: 7 },
+          { x: 216, y: 21, len: 9 },
+          { x: 280, y: 21, len: 8 },
+          { x: 312, y: 21, len: 6 },
+          { x: 200, y: 92, len: 6 },
+          { x: 296, y: 92, len: 7 }
+        ];
+        for (const hs of hangingSpots) {
+          for (let h = 0; h < hs.len; h++) {
+            const sx = hs.x + (h > 2 ? vineSway : 0);
+            const sy = hs.y + h;
+            setPx(buf, sx, sy, h === hs.len - 1 ? PAL.vineTip : (h % 2 === 0 ? PAL.vineLit : PAL.vineMid));
+          }
+        }
+
+        if (spillIntensity > 0.02) {
+          for (let y = 122; y <= 198; y++) {
+            for (let x = 136; x <= 346; x++) {
+              const dx = (x - 232) / 96;
+              const dy = (y - 134) / 58;
+              const d = Math.hypot(dx, dy);
+              if (d < 1.0) {
+                const str = (1 - d) * (0.34 + pulse * 0.1) * spillIntensity;
+                if (bayer(x, y) < str * 1.25) {
+                  addGlowPx(buf, x, y, PAL.redSpill1, str * 0.85);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Efeito de TIJOLOS SE ABRINDO na parede esquerda da torre (x = 145..188, y = 44..112)
+      function applyLeftBrickOpening(buf, openAmt) {
+        if (openAmt <= 0.01) return null;
+        const leftBound = 145;
+        const rightBound = 188;
+        const rCX = 167;
+        const yTop = 44;
+        const yBot = 112;
+        const copy = new Uint8ClampedArray(buf);
+        const riftEdges = new Map();
+
+        for (let y = yTop; y <= yBot; y++) {
+          const brickRow = Math.floor(y / 4);
+          const rowMidY = brickRow * 4 + 2;
+          const vNorm = Math.max(0, Math.min(1, (rowMidY - yTop) / (yBot - yTop)));
+          const profile = Math.sin(vNorm * Math.PI);
+
+          // Cada fileira de tijolos desliza em degrau pelas juntas de argamassa (stagger de tijolo!)
+          const stagger = (brickRow & 1) ? 4 : -3;
+          const jitter = Math.round((hash2(brickRow, 77) - 0.5) * 4);
+          const splitCenter = rCX + stagger + jitter;
+          const halfGap = Math.round((12 * profile + (hash2(brickRow, 19) * 3)) * openAmt);
+
+          if (halfGap < 1) continue;
+
+          const gapL = splitCenter - halfGap;
+          const gapR = splitCenter + halfGap;
+          riftEdges.set(y, { gapL, gapR });
+
+          // Desliza a fileira de tijolos da esquerda para a esquerda, e a da direita para a direita
+          for (let x = leftBound; x < gapL; x++) {
+            const srcX = Math.min(rightBound, x + halfGap);
+            const si = (y * W + srcX) << 2;
+            const di = (y * W + x) << 2;
+            buf[di] = copy[si];
+            buf[di + 1] = copy[si + 1];
+            buf[di + 2] = copy[si + 2];
+          }
+          for (let x = rightBound; x > gapR; x--) {
+            const srcX = Math.max(leftBound, x - halfGap);
+            const si = (y * W + srcX) << 2;
+            const di = (y * W + x) << 2;
+            buf[di] = copy[si];
+            buf[di + 1] = copy[si + 1];
+            buf[di + 2] = copy[si + 2];
+          }
+
+          // Espessura 3D escura nas pontas dos tijolos abertos + fenda escura interna
+          for (let x = gapL - 2; x <= gapR + 2; x++) {
+            if (x < leftBound || x > rightBound) continue;
+            if (x >= gapL && x <= gapR) {
+              const nearEdge = (x <= gapL + 1 || x >= gapR - 1);
+              setPx(buf, x, y, nearEdge ? PAL.riftGlow : PAL.riftVoid);
+            } else if (x === gapL - 1 || x === gapR + 1) {
+              // Borda interna sombreada dos tijolos partidos
+              setPx(buf, x, y, PAL.brickAbyss);
+            } else {
+              // Realce leve de quina de pedra partida
+              setPx(buf, x, y, x < gapL ? PAL.brickLit : PAL.ironDark);
+            }
+          }
+        }
+        return riftEdges;
+      }
+
+      // ============================================================
+      // 6. CACHE ESTÁTICO DOS 5 ATOS
+      // ============================================================
+      const ACT1_TOWER = { cx: 192, baseY: 94, scale: 0.56 };
+      const ACT2_TOWER = { cx: 262, baseY: 74, scale: 0.78 };
+
+      const ground1 = buildGroundTemplate(true,  ACT1_TOWER.cx, ACT1_TOWER.baseY, ACT1_TOWER.scale, 74);
+      const ground2 = buildGroundTemplate(true,  ACT2_TOWER.cx, ACT2_TOWER.baseY, ACT2_TOWER.scale, 56);
+      const ground3 = buildGroundTemplate(false, 0, 0, 1.4, 0);
+      const groundTower4 = buildAct4StaticScene();
+
+      const bushes1 = buildBushField(true,  ACT1_TOWER.cx, ACT1_TOWER.baseY, ACT1_TOWER.scale, 0, 1337, null);
+      const bushes2 = buildBushField(true,  ACT2_TOWER.cx, ACT2_TOWER.baseY, ACT2_TOWER.scale, 1, 2448, null);
+      const bushes3 = buildBushField(false, 0, 0, 1, 2, 3559, null);
+      const bushes4 = buildBushField(false, 0, 0, 1, 2, 4660, ACT4_PLAZA);
+
+      const clouds1 = makeClouds(9091, 56, 16, ACT1_TOWER.cx, 11, 50);
+      const clouds2 = makeClouds(7071, 40, 12, ACT2_TOWER.cx, 8,  38);
+
+      // ============================================================
+      // 7. RENDERIZADORES DOS 5 ATOS
+      // ============================================================
+      function fillBlack(buf) {
+        for (let i = 0; i < buf.length; i += 4) {
+          buf[i] = PAL.black[0];
+          buf[i + 1] = PAL.black[1];
+          buf[i + 2] = PAL.black[2];
+          buf[i + 3] = 255;
+        }
+      }
+
+      function renderAct1(buf, localFrame) {
+        buf.set(ground1);
+        const phase = (localFrame / 28) * Math.PI * 2;
+        for (let i = 0; i < bushes1.length; i++) {
+          const b = bushes1[i];
+          const gust = Math.sin(phase - b.x * 0.04 - b.y * 0.03 + b.phaseOffset);
+          const sway = gust > 0.36 ? 1 : (gust < -0.58 ? -1 : 0);
+          drawBushSprite(buf, b, sway, 0, 'normal', 1, i);
+        }
+        applyHaze(buf, 74);
+        drawCloudLayer(buf, clouds1.back, ACT1_TOWER.cx, localFrame, 28, false);
+        drawDistantTower(buf, ACT1_TOWER.cx, ACT1_TOWER.baseY, ACT1_TOWER.scale, localFrame);
+        drawCloudLayer(buf, clouds1.front, ACT1_TOWER.cx, localFrame, 28, true);
+      }
+
+      const ACT2_START = { x: 70,  y: 178 };
+      const ACT2_END   = { x: 122, y: 152 };
+
+      function renderAct2(buf, localFrame) {
+        buf.set(ground2);
+        const t = localFrame / 35;
+        const vx = ACT2_END.x - ACT2_START.x;
+        const vy = ACT2_END.y - ACT2_START.y;
+        const pathLen = Math.hypot(vx, vy);
+        const ux = vx / pathLen;
+        const uy = vy / pathLen;
+        const nx = -uy;
+        const ny = ux;
+
+        const headDist = t * pathLen;
+        const mx = ACT2_START.x + ux * headDist;
+        const my = ACT2_START.y + uy * headDist;
+        const tailDist = headDist - 20;
+
+        for (let dy = -14; dy <= 14; dy++) {
+          for (let dx = -24; dx <= 16; dx++) {
+            const px = Math.round(mx + dx);
+            const py = Math.round(my + dy);
+            const rx = px - ACT2_START.x;
+            const ry = py - ACT2_START.y;
+            const proj = rx * ux + ry * uy;
+            const perp = Math.abs(rx * nx + ry * ny);
+            if (proj <= headDist + 6 && proj >= tailDist - 6 && perp < 9) {
+              if (bayer(px, py) < 0.72) mixPx(buf, px, py, PAL.soilBurn, 0.78);
+            }
+          }
+        }
+
+        const phase = (localFrame / 36) * Math.PI * 2;
+        for (let i = 0; i < bushes2.length; i++) {
+          const b = bushes2[i];
+          const rx = b.x - ACT2_START.x;
+          const ry = b.y - ACT2_START.y;
+          const proj = rx * ux + ry * uy;
+          const perp = Math.abs(rx * nx + ry * ny);
+
+          const gust = Math.sin(phase - b.x * 0.036 - b.y * 0.025 + b.phaseOffset);
+          let swayX = gust > 0.36 ? 1 : (gust < -0.58 ? -1 : 0);
+          let swayY = 0;
+          let state = 'normal';
+          let growth = 1;
+
+          if (perp < 10) {
+            const front = headDist + 7;
+            const back = tailDist - 4;
+            const regrow = 18;
+            if (proj <= front && proj >= back) {
+              swayX = (b.x < mx ? -1 : 1) * 2;
+              swayY = b.y < my ? -1 : 1;
+              state = (perp < 5.5 && proj <= headDist + 3 && proj >= tailDist) ? 'dead' : 'wither';
+            } else if (proj < back && proj > back - regrow) {
+              const g = (back - proj) / regrow;
+              if (g < 0.22) state = 'wither';
+              else if (g < 0.85) {
+                state = 'regrow';
+                growth = 0.3 + g * 0.7;
+              }
+            }
+          }
+
+          drawBushSprite(buf, b, swayX, swayY, state, growth, i);
+        }
+
+        for (let dy = -10; dy <= 10; dy++) {
+          for (let dx = -20; dx <= 10; dx++) {
+            const px = Math.round(mx + dx);
+            const py = Math.round(my + dy);
+            const rx = px - ACT2_START.x;
+            const ry = py - ACT2_START.y;
+            const proj = rx * ux + ry * uy;
+            const perp = Math.abs(rx * nx + ry * ny);
+            if (proj <= headDist + 5 && proj >= tailDist - 2 && perp < 9) {
+              const edge = 1 - perp / 9;
+              if (bayer(px, py) < edge * 0.55) addGlowPx(buf, px, py, PAL.auraMid, 0.55);
+            }
+          }
+        }
+
+        applyHaze(buf, 56);
+        drawCloudLayer(buf, clouds2.back, ACT2_TOWER.cx, localFrame, 36, false);
+        drawDistantTower(buf, ACT2_TOWER.cx, ACT2_TOWER.baseY, ACT2_TOWER.scale, localFrame);
+        drawCloudLayer(buf, clouds2.front, ACT2_TOWER.cx, localFrame, 36, true);
+      }
+
+      const ACT3_START = { x: 132, y: 156 };
+      const ACT3_END   = { x: 214, y: 118 };
+
+      function renderAct3(buf, localFrame) {
+        buf.set(ground3);
+        const t = localFrame / 39;
+        const vx = ACT3_END.x - ACT3_START.x;
+        const vy = ACT3_END.y - ACT3_START.y;
+        const pathLen = Math.hypot(vx, vy);
+        const ux = vx / pathLen;
+        const uy = vy / pathLen;
+        const nx = -uy;
+        const ny = ux;
+
+        const headDist = t * pathLen;
+        const headX = ACT3_START.x + ux * headDist;
+        const headY = ACT3_START.y + uy * headDist;
+
+        const coffinDist = headDist - 36;
+        const coffinX = ACT3_START.x + ux * coffinDist;
+        const coffinY = ACT3_START.y + uy * coffinDist;
+        const coffinTailDist = coffinDist - 16;
+
+        const minX = Math.max(0, Math.floor(Math.min(headX, coffinX) - 38));
+        const maxX = Math.min(W - 1, Math.ceil(Math.max(headX, coffinX) + 38));
+        const minY = Math.max(0, Math.floor(Math.min(headY, coffinY) - 34));
+        const maxY = Math.min(H - 1, Math.ceil(Math.max(headY, coffinY) + 34));
+
+        for (let y = minY; y <= maxY; y++) {
+          for (let x = minX; x <= maxX; x++) {
+            const rx = x - ACT3_START.x;
+            const ry = y - ACT3_START.y;
+            const proj = rx * ux + ry * uy;
+            const perp = Math.abs(rx * nx + ry * ny);
+
+            if (proj <= headDist + 20 && proj >= coffinTailDist - 22 && perp < 20) {
+              const dHead = Math.hypot(x - headX, (y - headY) * 1.25);
+              const dCoffin = Math.hypot(x - coffinX, (y - coffinY) * 1.25);
+              const auraStrength = Math.max(0, 1 - Math.min(dHead / 28, dCoffin / 24));
+              if (auraStrength > 0.12 && bayer(x, y) < auraStrength * 0.9) {
+                mixPx(buf, x, y, PAL.soilBurn, 0.72);
+              }
+              if (proj <= coffinDist && proj >= coffinTailDist - 20 && perp < 5) {
+                setPx(buf, x, y, PAL.soilRut);
+              }
+            }
+          }
+        }
+
+        const windPhase = (localFrame / 40) * Math.PI * 2;
+        for (let i = 0; i < bushes3.length; i++) {
+          const b = bushes3[i];
+          const rx = b.x - ACT3_START.x;
+          const ry = b.y - ACT3_START.y;
+          const proj = rx * ux + ry * uy;
+          const perp = Math.abs(rx * nx + ry * ny);
+
+          const gust = Math.sin(windPhase - b.x * 0.03 - b.y * 0.025 + b.phaseOffset);
+          const swayX = gust > 0.36 ? 1 : (gust < -0.58 ? -1 : 0);
+
+          let state = 'normal';
+          let growth = 1;
+
+          if (perp < 18) {
+            const widthFade = 1 - (perp / 18) * 0.35;
+            const frontReach = headDist + 16 * widthFade;
+            const deadRear = coffinTailDist - 4;
+            const regrowLen = 30;
+
+            if (proj <= frontReach && proj >= deadRear) {
+              state = (proj > headDist + 7 * widthFade || perp > 12) ? 'wither' : 'dead';
+            } else if (proj < deadRear && proj > deadRear - regrowLen) {
+              const g = (deadRear - proj) / regrowLen;
+              if (g < 0.14) state = 'dead';
+              else if (g < 0.85) {
+                state = 'regrow';
+                growth = 0.25 + ((g - 0.14) / 0.71) * 0.75;
+              }
+            }
+          }
+
+          drawBushSprite(buf, b, swayX, 0, state, growth, i);
+        }
+
+        const auraPulse = 0.5 + 0.5 * Math.sin(localFrame * 0.55);
+        for (let y = minY; y <= maxY; y++) {
+          for (let x = minX; x <= maxX; x++) {
+            const dP = Math.hypot(x - headX, (y - headY) * 1.2);
+            const dC = Math.hypot(x - coffinX, (y - coffinY) * 1.2);
+            const n = valueNoise(x * 0.2 + localFrame * 0.3, y * 0.2 - localFrame * 0.2);
+
+            const ringP = Math.max(0, 1 - Math.abs(dP - 15) / 8) + Math.max(0, 1 - dP / 20) * 0.5;
+            const ringC = Math.max(0, 1 - Math.abs(dC - 14) / 7) * 0.75;
+            const energy = Math.max(ringP, ringC) * (0.55 + n * 0.65) + auraPulse * 0.08;
+
+            if (energy > 0.62 && bayer(x, y) < (energy - 0.45) * 0.95) {
+              const col = energy > 1.05 ? PAL.auraHot : (energy > 0.85 ? PAL.auraCrim : (energy > 0.7 ? PAL.auraMid : PAL.auraDark));
+              mixPx(buf, x, y, col, 0.68);
+            }
+          }
+        }
+
+        const stride = localFrame * 0.56;
+        const jolt = Math.abs(Math.sin(stride)) > 0.75 ? 1 : 0;
+
+        const s1x = headX - 4 * nx - 2 * ux;
+        const s1y = headY - 4 * ny - 2 * uy;
+        const s2x = headX + 6 * nx + 3 * ux;
+        const s2y = headY + 6 * ny + 3 * uy;
+
+        const coffFrontX = coffinX + 14 * ux;
+        const coffFrontY = coffinY + 14 * uy;
+
+        drawLargeCoffin(buf, coffinX, coffinY, ux, uy, nx, ny, jolt, 15, 7, 5, 0, 0, 1);
+
+        drawChain(buf, s1x - 1, s1y - 5, coffFrontX - 3 * nx, coffFrontY - 3 * ny - 2, jolt * 0.5, 0, false);
+        drawChain(buf, s2x - 1, s2y - 5, coffFrontX + 3 * nx, coffFrontY + 3 * ny - 2, jolt * 0.5, 0, false);
+
+        if (s1y <= s2y) {
+          drawBlackSilhouettePerson(buf, s1x, s1y, stride, 2);
+          drawBlackSilhouettePerson(buf, s2x, s2y, stride + 0.8, 2);
+        } else {
+          drawBlackSilhouettePerson(buf, s2x, s2y, stride + 0.8, 2);
+          drawBlackSilhouettePerson(buf, s1x, s1y, stride, 2);
+        }
+      }
+
+      const ACT4_START = { x: 84,  y: 192 };
+      const ACT4_END   = { x: 158, y: 162 };
+
+      function renderAct4(buf, localFrame) {
+        buf.set(groundTower4);
+        drawColossalPortalAndGlow4(buf, localFrame, 1.0);
+
+        const rawT = Math.min(1, localFrame / 25);
+        const t = 1 - Math.pow(1 - rawT, 1.75);
+        const moving = localFrame < 25;
+
+        const vx = ACT4_END.x - ACT4_START.x;
+        const vy = ACT4_END.y - ACT4_START.y;
+        const pathLen = Math.hypot(vx, vy);
+        const ux = vx / pathLen;
+        const uy = vy / pathLen;
+        const nx = -uy;
+        const ny = ux;
+
+        const headDist = t * pathLen;
+        const headX = ACT4_START.x + ux * headDist;
+        const headY = ACT4_START.y + uy * headDist;
+
+        const coffinDist = headDist - 46;
+        const coffinX = ACT4_START.x + ux * coffinDist;
+        const coffinY = ACT4_START.y + uy * coffinDist;
+        const coffinTailDist = coffinDist - 21;
+
+        const lightLevel = 0.34 + 0.66 * t;
+
+        const minX = Math.max(0, Math.floor(Math.min(headX, coffinX) - 48));
+        const maxX = Math.min(W - 1, Math.ceil(Math.max(headX, coffinX) + 48));
+        const minY = Math.max(0, Math.floor(Math.min(headY, coffinY) - 42));
+        const maxY = Math.min(H - 1, Math.ceil(Math.max(headY, coffinY) + 42));
+
+        for (let y = minY; y <= maxY; y++) {
+          for (let x = minX; x <= maxX; x++) {
+            const rx = x - ACT4_START.x;
+            const ry = y - ACT4_START.y;
+            const proj = rx * ux + ry * uy;
+            const perp = Math.abs(rx * nx + ry * ny);
+            if (proj <= coffinDist && proj >= coffinTailDist - 26 && perp < 6) {
+              if (bayer(x, y) < 0.65) mixPx(buf, x, y, PAL.soilRut, 0.65);
+            }
+          }
+        }
+
+        const windPhase = (localFrame / 36) * Math.PI * 2;
+        for (let i = 0; i < bushes4.length; i++) {
+          const b = bushes4[i];
+          const rx = b.x - ACT4_START.x;
+          const ry = b.y - ACT4_START.y;
+          const proj = rx * ux + ry * uy;
+          const perp = Math.abs(rx * nx + ry * ny);
+
+          const gust = Math.sin(windPhase - b.x * 0.025 - b.y * 0.02 + b.phaseOffset);
+          const swayX = gust > 0.36 ? 1 : (gust < -0.58 ? -1 : 0);
+
+          let state = 'normal';
+          let growth = 1;
+          if (perp < 22) {
+            const frontReach = headDist + 20;
+            const deadRear = coffinTailDist - 4;
+            const regrowLen = 36;
+            if (proj <= frontReach && proj >= deadRear) {
+              state = (proj > headDist + 9 || perp > 14) ? 'wither' : 'dead';
+            } else if (proj < deadRear && proj > deadRear - regrowLen) {
+              const g = (deadRear - proj) / regrowLen;
+              if (g < 0.16) state = 'dead';
+              else if (g < 0.86) {
+                state = 'regrow';
+                growth = 0.25 + ((g - 0.16) / 0.7) * 0.75;
+              }
+            }
+          }
+          drawBushSprite(buf, b, swayX, 0, state, growth, i);
+        }
+
+        const auraPulse = 0.5 + 0.5 * Math.sin(localFrame * 0.42);
+        for (let y = minY; y <= maxY; y++) {
+          for (let x = minX; x <= maxX; x++) {
+            const dP = Math.hypot(x - headX, (y - headY) * 1.2);
+            const dC = Math.hypot(x - coffinX, (y - coffinY) * 1.2);
+            const n = valueNoise(x * 0.18 + localFrame * 0.24, y * 0.18 - localFrame * 0.16);
+            const ringP = Math.max(0, 1 - Math.abs(dP - 19) / 10) + Math.max(0, 1 - dP / 26) * 0.45;
+            const ringC = Math.max(0, 1 - Math.abs(dC - 18) / 9) * 0.7;
+            const energy = Math.max(ringP, ringC) * (0.55 + n * 0.6) + auraPulse * 0.08;
+
+            if (energy > 0.64 && bayer(x, y) < (energy - 0.48) * 0.88) {
+              const col = energy > 1.05 ? PAL.auraHot : (energy > 0.86 ? PAL.auraCrim : PAL.auraMid);
+              mixPx(buf, x, y, col, 0.58);
+            }
+          }
+        }
+
+        const stride = moving ? localFrame * 0.62 : 0;
+        const jolt = moving && Math.abs(Math.sin(stride)) > 0.75 ? 1 : 0;
+
+        const s1x = headX - 5 * nx - 2 * ux;
+        const s1y = headY - 5 * ny - 2 * uy;
+        const s2x = headX + 8 * nx + 3 * ux;
+        const s2y = headY + 8 * ny + 3 * uy;
+
+        const coffFrontX = coffinX + 19 * ux;
+        const coffFrontY = coffinY + 19 * uy;
+
+        drawLargeCoffin(buf, coffinX, coffinY, ux, uy, nx, ny, jolt, 20, 9, 6, lightLevel, 0, 1);
+
+        drawChain(buf, s1x - 1, s1y - 7, coffFrontX - 4 * nx, coffFrontY - 4 * ny - 2, jolt * 0.5, lightLevel, false);
+        drawChain(buf, s2x - 1, s2y - 7, coffFrontX + 4 * nx, coffFrontY + 4 * ny - 2, jolt * 0.5, lightLevel, false);
+
+        if (s1y <= s2y) {
+          drawOccultistFigure(buf, s1x, s1y, stride, moving, lightLevel, false);
+          drawOccultistFigure(buf, s2x, s2y, stride + 0.8, moving, lightLevel, false);
+        } else {
+          drawOccultistFigure(buf, s2x, s2y, stride + 0.8, moving, lightLevel, false);
+          drawOccultistFigure(buf, s1x, s1y, stride, moving, lightLevel, false);
+        }
+      }
+
+      // ATO 5 (localFrame 0..91):
+      // 0..7   soltam as correntes
+      // 8..31  vão embora contornando PELOS LADOS do caixão (não por cima!)
+      // 32..45 caixão perde todo brilho vermelho e ganha mais detalhes
+      // 46..55 tijolos da parede esquerda se abrem
+      // 56..64 tentáculos saem e pegam o caixão
+      // 65..77 tentáculos levam o caixão para dentro da parede
+      // 78..81 pontas dos tentáculos retraem dentro da fenda (sem voltar para fora!)
+      // 82..87 tijolos fecham e a parede volta ao normal (sem tentáculos)
+      // 88..91 silêncio final
+      function renderAct5(buf, localFrame) {
+        buf.set(groundTower4);
+
+        const vx = ACT4_END.x - ACT4_START.x;
+        const vy = ACT4_END.y - ACT4_START.y;
+        const pathLen = Math.hypot(vx, vy);
+        const ux = vx / pathLen;
+        const uy = vy / pathLen;
+        const nx = -uy;
+        const ny = ux;
+
+        const restHeadX = ACT4_END.x;
+        const restHeadY = ACT4_END.y;
+        const restCoffDist = pathLen - 46;
+        const restCoffX = ACT4_START.x + ux * restCoffDist;
+        const restCoffY = ACT4_START.y + uy * restCoffDist;
+
+        // 1) Brilho vermelho no chão diminui até apagar o reflexo vermelho do caixão
+        let spillIntensity = 1.0;
+        if (localFrame >= 24 && localFrame <= 45) {
+          spillIntensity = Math.max(0.28, 1.0 - ((localFrame - 24) / 21) * 0.72);
+        } else if (localFrame > 45) {
+          spillIntensity = 0.28;
+        }
+        drawColossalPortalAndGlow4(buf, 36 + localFrame, spillIntensity);
+
+        // 2) Efeito dos tijolos da parede esquerda se abrindo e fechando de volta ao normal
+        let riftOpen = 0;
+        if (localFrame >= 46 && localFrame <= 55) {
+          riftOpen = (localFrame - 45) / 10;
+        } else if (localFrame > 55 && localFrame <= 80) {
+          riftOpen = 1;
+        } else if (localFrame >= 81 && localFrame <= 86) {
+          riftOpen = Math.max(0, 1 - (localFrame - 80) / 6);
+        }
+        const riftEdges = applyLeftBrickOpening(buf, riftOpen);
+
+        // 3) Posição dos dois ocultistas saindo PELOS LADOS do caixão (0..31)
+        const leaving = localFrame >= 8 && localFrame <= 31;
+        const leaveT = localFrame < 8 ? 0 : Math.min(1, (localFrame - 7) / 24);
+        const occDist = pathLen - leaveT * (pathLen + 48);
+
+        // Abertura lateral ao passar pelo caixão (vão para esquerda-cima e direita-baixo do caixão)
+        const sideBulge = localFrame < 8 ? 0 : Math.sin(Math.min(1, leaveT * 1.45) * Math.PI * 0.85);
+        const lat1 = -5 - 15 * sideBulge; // Passa ~20px para cima-esquerda do centro
+        const lat2 =  8 + 15 * sideBulge; // Passa ~23px para baixo-direita do centro
+
+        const s1x = ACT4_START.x + ux * (occDist - 2) + nx * lat1;
+        const s1y = ACT4_START.y + uy * (occDist - 2) + ny * lat1;
+        const s2x = ACT4_START.x + ux * (occDist + 3) + nx * lat2;
+        const s2y = ACT4_START.y + uy * (occDist + 3) + ny * lat2;
+        const occVisible = localFrame <= 31 && (s2x > -16 || s1x > -16);
+
+        // 4) Arbustos ao redor do pátio
+        const windPhase = (localFrame / 48) * Math.PI * 2;
+        for (let i = 0; i < bushes4.length; i++) {
+          const b = bushes4[i];
+          const rx = b.x - ACT4_START.x;
+          const ry = b.y - ACT4_START.y;
+          const proj = rx * ux + ry * uy;
+          const perp = Math.abs(rx * nx + ry * ny);
+
+          const gust = Math.sin(windPhase - b.x * 0.025 - b.y * 0.02 + b.phaseOffset);
+          const swayX = gust > 0.36 ? 1 : (gust < -0.58 ? -1 : 0);
+
+          let state = 'normal';
+          let growth = 1;
+
+          if (localFrame <= 40) {
+            if (localFrame < 8 && perp < 22) {
+              const g = Math.max(0, (restCoffDist - 21 - proj) / 36);
+              if (proj <= restCoffDist - 21 && proj > restCoffDist - 57) {
+                state = g < 0.2 ? 'dead' : (g < 0.85 ? 'regrow' : 'normal');
+                growth = 0.3 + g * 0.7;
+              }
+            } else if (localFrame >= 8) {
+              const d1 = Math.hypot(b.x - s1x, b.y - s1y);
+              const d2 = Math.hypot(b.x - s2x, b.y - s2y);
+              if (d1 < 13 || d2 < 13) {
+                state = (d1 < 8 || d2 < 8) ? 'dead' : 'wither';
+              } else if (proj > occDist + 6 && proj < occDist + 40 && (Math.abs(rx * nx + ry * ny - lat1) < 12 || Math.abs(rx * nx + ry * ny - lat2) < 12)) {
+                const g = (proj - (occDist + 6)) / 34;
+                state = g < 0.2 ? 'dead' : (g < 0.85 ? 'regrow' : 'normal');
+                growth = 0.3 + g * 0.7;
+              }
+            }
+          }
+          drawBushSprite(buf, b, swayX, 0, state, growth, i);
+        }
+
+        // 5) Aura dos ocultistas indo pelos lados com eles
+        if (occVisible) {
+          const auraFade = localFrame < 8 ? 1 : Math.max(0, 1 - leaveT * 0.45);
+          for (const pt of [{ x: s1x, y: s1y }, { x: s2x, y: s2y }]) {
+            const minX = Math.max(0, Math.floor(pt.x - 18));
+            const maxX = Math.min(W - 1, Math.ceil(pt.x + 18));
+            const minY = Math.max(0, Math.floor(pt.y - 16));
+            const maxY = Math.min(H - 1, Math.ceil(pt.y + 16));
+            for (let y = minY; y <= maxY; y++) {
+              for (let x = minX; x <= maxX; x++) {
+                const dP = Math.hypot(x - pt.x, (y - pt.y) * 1.2);
+                const n = valueNoise(x * 0.2 + localFrame * 0.24, y * 0.2 - localFrame * 0.16);
+                const ringP = (Math.max(0, 1 - Math.abs(dP - 11) / 6) + Math.max(0, 1 - dP / 15) * 0.35) * auraFade;
+                const energy = ringP * (0.55 + n * 0.6);
+                if (energy > 0.62 && bayer(x, y) < (energy - 0.46) * 0.85) {
+                  mixPx(buf, x, y, energy > 0.9 ? PAL.auraCrim : PAL.auraMid, 0.52);
+                }
+              }
+            }
+          }
+        }
+
+        // 6) Caixão: perda de brilho vermelho + entrada sem bug dentro da parede
+        let redGlow = 1.0;
+        let detailReveal = 0.0;
+        if (localFrame >= 24 && localFrame <= 45) {
+          const k = (localFrame - 24) / 21;
+          redGlow = 1 - k;
+          detailReveal = k;
+        } else if (localFrame > 45) {
+          redGlow = 0;
+          detailReveal = 1;
+        }
+
+        const riftTargetX = 166;
+        const riftTargetY = 86;
+        let coffX = restCoffX;
+        let coffY = restCoffY;
+        let coffScale = 1.0;
+        let coffUx = ux;
+        let coffUy = uy;
+        let coffVisible = true;
+
+        if (localFrame >= 65 && localFrame <= 77) {
+          const dragT = (localFrame - 65) / 12;
+          const ease = dragT * dragT * (3 - 2 * dragT);
+          coffX = restCoffX + (riftTargetX - restCoffX) * ease;
+          coffY = restCoffY + (riftTargetY - restCoffY) * ease;
+          if (dragT > 0.6) {
+            coffScale = Math.max(0, 1 - (dragT - 0.6) / 0.4);
+          }
+          const ddx = riftTargetX - restCoffX;
+          const ddy = riftTargetY - restCoffY;
+          const dLen = Math.hypot(ddx, ddy);
+          coffUx = ux + ((ddx / dLen) - ux) * ease * 0.55;
+          coffUy = uy + ((ddy / dLen) - uy) * ease * 0.55;
+          const nLen = Math.hypot(coffUx, coffUy);
+          coffUx /= nLen;
+          coffUy /= nLen;
+        } else if (localFrame >= 78) {
+          // Já entrou completamente dentro da torre: não volta mais!
+          coffX = riftTargetX;
+          coffY = riftTargetY;
+          coffVisible = false;
+        }
+
+        const coffNx = -coffUy;
+        const coffNy = coffUx;
+
+        // 7) Ordenação correta de profundidade (s1 atrás do caixão -> caixão -> s2 na frente do caixão!)
+        const stride = leaving ? localFrame * 0.6 : 0;
+        const light = Math.max(0.15, (1 - leaveT) * 0.95);
+
+        if (occVisible && s1y < coffY) {
+          drawOccultistFigure(buf, s1x, s1y, stride, leaving, light, leaving);
+        }
+
+        // Correntes
+        if (coffVisible && coffScale > 0.22) {
+          const dropT = Math.min(1, localFrame / 6);
+          const coffFrontX = coffX + 19 * coffScale * coffUx;
+          const coffFrontY = coffY + 19 * coffScale * coffUy;
+          const coldChains = redGlow < 0.35;
+
+          if (localFrame < 8) {
+            const s1HandX = restHeadX - 5 * nx - 2 * ux;
+            const s1HandY = restHeadY - 5 * ny - 2 * uy - 7;
+            const s2HandX = restHeadX + 8 * nx + 3 * ux;
+            const s2HandY = restHeadY + 8 * ny + 3 * uy - 7;
+
+            const floor1X = coffFrontX + 10 * ux - 5 * nx;
+            const floor1Y = coffFrontY + 10 * uy - 5 * ny + 1;
+            const floor2X = coffFrontX + 9 * ux + 6 * nx;
+            const floor2Y = coffFrontY + 9 * uy + 6 * ny + 1;
+
+            const e1x = s1HandX + (floor1X - s1HandX) * dropT;
+            const e1y = s1HandY + (floor1Y - s1HandY) * dropT;
+            const e2x = s2HandX + (floor2X - s2HandX) * dropT;
+            const e2y = s2HandY + (floor2Y - s2HandY) * dropT;
+
+            drawChain(buf, coffFrontX - 4 * nx, coffFrontY - 4 * ny - 2, e1x, e1y, dropT * 2.5, 1, false);
+            drawChain(buf, coffFrontX + 4 * nx, coffFrontY + 4 * ny - 2, e2x, e2y, dropT * 2.5, 1, false);
+          } else {
+            const floor1X = coffFrontX + 10 * coffUx - 5 * coffNx;
+            const floor1Y = coffFrontY + 10 * coffUy - 5 * coffNy + 1;
+            const floor2X = coffFrontX + 9 * coffUx + 6 * coffNx;
+            const floor2Y = coffFrontY + 9 * coffUy + 6 * coffNy + 1;
+            drawChain(buf, coffFrontX - 4 * coffNx, coffFrontY - 4 * coffNy - 2, floor1X, floor1Y, 2.2, redGlow, coldChains);
+            drawChain(buf, coffFrontX + 4 * coffNx, coffFrontY + 4 * coffNy - 2, floor2X, floor2Y, 2.2, redGlow, coldChains);
+          }
+        }
+
+        if (coffVisible) {
+          drawLargeCoffin(buf, coffX, coffY, coffUx, coffUy, coffNx, coffNy, 0, 20, 9, 6, redGlow, detailReveal, coffScale);
+        }
+
+        if (occVisible && s1y >= coffY) {
+          drawOccultistFigure(buf, s1x, s1y, stride, leaving, light, leaving);
+        }
+        if (occVisible) {
+          drawOccultistFigure(buf, s2x, s2y, stride + 0.8, leaving, light, leaving);
+        }
+
+        // 8) Tentáculos escuros: saem (56..64), puxam caixão (65..77), retraem DENTRO da fenda (78..81) e somem (82+)
+        if (localFrame >= 56 && localFrame <= 81) {
+          const tTime = localFrame * 0.35;
+          if (localFrame <= 77) {
+            const reach = localFrame <= 64 ? (localFrame - 55) / 9 : 1;
+            drawTentacle(buf, 164, 76, coffX - 5,  coffY - 5,  reach, -1, tTime,       4.0, 1.4);
+            drawTentacle(buf, 170, 90, coffX + 6,  coffY - 2,  reach,  1, tTime + 1.1, 4.4, 1.5);
+            drawTentacle(buf, 162, 94, coffX - 9,  coffY + 3,  reach * 0.92, -1, tTime + 2.0, 3.4, 1.2);
+            drawTentacle(buf, 168, 68, coffX + 2,  coffY - 9,  reach * 0.85,  1, tTime + 0.6, 3.0, 1.0);
+
+            if (localFrame >= 64 && coffVisible && coffScale > 0.25) {
+              for (const aOff of [-6, 6]) {
+                const gx = coffX + aOff * coffUx;
+                const gy = coffY + aOff * coffUy - 3;
+                for (let b = -9 * coffScale; b <= 9 * coffScale; b += 0.6) {
+                  const px = Math.round(gx + b * coffNx);
+                  const py = Math.round(gy + b * coffNy - Math.cos((b / 9) * 1.4) * 3);
+                  setPx(buf, px, py, PAL.tentCore);
+                  setPx(buf, px, py - 1, PAL.tentRim);
+                  setPx(buf, px + 1, py, PAL.tentMid);
+                }
+              }
+            }
+          } else {
+            // Quadros 78..81: apenas pequenas pontas recuando DENTRO da fenda aberta (sem voltar para o pátio!)
+            const retract = Math.max(0, 1 - (localFrame - 77) / 4);
+            drawTentacle(buf, 165, 78, 162, 84, retract, -1, tTime, 2.8, 1.0);
+            drawTentacle(buf, 170, 88, 165, 92, retract,  1, tTime + 1.1, 3.0, 1.0);
+          }
+        }
+      }
+
+      function getActInfo(frame) {
+        if (frame <= 27)  return { name: 'Ato 1: Torre Distante' };
+        if (frame <= 33)  return { name: 'Piscada Preta' };
+        if (frame <= 69)  return { name: 'Ato 2: Mancha nos Arbustos' };
+        if (frame <= 73)  return { name: 'Brilho Rápido Preto' };
+        if (frame <= 113) return { name: 'Ato 3: Caixão & Aura' };
+        if (frame <= 117) return { name: 'Brilho Rápido Preto' };
+        if (frame <= 153) return { name: 'Ato 4: Chão da Torre' };
+        if (frame <= 245) return { name: 'Ato 5: Tentáculos & Tijolos' };
+        return { name: 'Reinício do Loop' };
+      }
+
+      function renderTimelineFrame(frame) {
+        const off = document.createElement('canvas');
+        off.width = W;
+        off.height = H;
+        const octx = off.getContext('2d');
+        const img = octx.createImageData(W, H);
+        const buf = img.data;
+
+        if (frame <= 27) {
+          renderAct1(buf, frame);
+        } else if (frame <= 33) {
+          if (frame === 29) renderAct1(buf, 27);
+          else if (frame === 32) renderAct2(buf, 0);
+          else fillBlack(buf);
+        } else if (frame <= 69) {
+          renderAct2(buf, frame - 34);
+        } else if (frame <= 73) {
+          if (frame === 71) renderAct2(buf, 35);
+          else fillBlack(buf);
+        } else if (frame <= 113) {
+          renderAct3(buf, frame - 74);
+        } else if (frame <= 117) {
+          if (frame === 115) renderAct3(buf, 39);
+          else fillBlack(buf);
+        } else if (frame <= 153) {
+          renderAct4(buf, frame - 118);
+        } else if (frame <= 245) {
+          renderAct5(buf, frame - 154);
+        } else {
+          fillBlack(buf);
+        }
+
+        octx.putImageData(img, 0, 0);
+        return off;
+      }
+
+      // ============================================================
+      // 8. PLAYER E INTERFACE
+      // ============================================================
+      const displayCanvas = document.getElementById('display');
+      const dctx = displayCanvas.getContext('2d');
+      dctx.imageSmoothingEnabled = false;
+
+      const loadingEl = document.getElementById('loading');
+      const hudEl = document.getElementById('hud');
+      const hintEl = document.getElementById('hint');
+      const frameLabel = document.getElementById('frame-label');
+      const actLabel = document.getElementById('act-label');
+      const btnPlay = document.getElementById('btn-play');
+      const btnFps = document.getElementById('btn-fps');
+      const btnFit = document.getElementById('btn-fit');
+
+      const frames = new Array(TOTAL_FRAMES);
+      let currentFrame = 0;
+      let playing = true;
+      const fpsOptions = [8, 12, 16];
+      let fpsIndex = 1;
+      let lastTick = 0;
+
+      function showFrame(idx) {
+        currentFrame = ((idx % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        dctx.drawImage(frames[currentFrame], 0, 0);
+        const num = String(currentFrame + 1).padStart(3, '0');
+        frameLabel.textContent = `${num} / ${TOTAL_FRAMES}`;
+        actLabel.textContent = getActInfo(currentFrame).name;
+      }
+
+      let buildIdx = 0;
+      function buildNextBatch() {
+        const start = performance.now();
+        while (buildIdx < TOTAL_FRAMES && performance.now() - start < 24) {
+          frames[buildIdx] = renderTimelineFrame(buildIdx);
+          buildIdx++;
+        }
+        loadingEl.textContent = `Gerando os ${TOTAL_FRAMES} quadros... (${buildIdx}/${TOTAL_FRAMES})`;
+        if (buildIdx < TOTAL_FRAMES) {
+          requestAnimationFrame(buildNextBatch);
+        } else {
+          loadingEl.style.display = 'none';
+          showFrame(0);
+          requestAnimationFrame(loop);
+        }
+      }
+
+      function loop(now) {
+        if (playing) {
+          const interval = 1000 / fpsOptions[fpsIndex];
+          if (now - lastTick >= interval) {
+            lastTick = now;
+            showFrame(currentFrame + 1);
+          }
+        }
+        requestAnimationFrame(loop);
+      }
+
+      function togglePlay() {
+        playing = !playing;
+        btnPlay.textContent = playing ? 'Pausar' : 'Tocar';
+        btnPlay.classList.toggle('active', playing);
+      }
+
+      function toggleFullscreen() {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        } else {
+          document.exitFullscreen().catch(() => {});
+        }
+      }
+
+      document.getElementById('btn-act1').addEventListener('click', () => showFrame(0));
+      document.getElementById('btn-act2').addEventListener('click', () => showFrame(34));
+      document.getElementById('btn-act3').addEventListener('click', () => showFrame(74));
+      document.getElementById('btn-act4').addEventListener('click', () => showFrame(118));
+      document.getElementById('btn-act5').addEventListener('click', () => showFrame(154));
+
+      document.getElementById('btn-prev').addEventListener('click', () => {
+        if (playing) togglePlay();
+        showFrame(currentFrame - 1);
+      });
+
+      document.getElementById('btn-next').addEventListener('click', () => {
+        if (playing) togglePlay();
+        showFrame(currentFrame + 1);
+      });
+
+      btnPlay.addEventListener('click', togglePlay);
+
+      btnFps.addEventListener('click', () => {
+        fpsIndex = (fpsIndex + 1) % fpsOptions.length;
+        btnFps.textContent = `${fpsOptions[fpsIndex]} FPS`;
+      });
+
+      btnFit.addEventListener('click', () => {
+        const isContain = displayCanvas.classList.toggle('contain');
+        btnFit.textContent = isContain ? 'Ajustar' : 'Preencher';
+      });
+
+      document.getElementById('btn-full').addEventListener('click', toggleFullscreen);
+
+      document.getElementById('btn-dl-frame').addEventListener('click', () => {
+        const a = document.createElement('a');
+        a.download = `torre_gotica_quadro_${String(currentFrame + 1).padStart(3, '0')}.png`;
+        a.href = frames[currentFrame].toDataURL('image/png');
+        a.click();
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space') {
+          e.preventDefault();
+          togglePlay();
+        } else if (e.key === 'ArrowLeft') {
+          if (playing) togglePlay();
+          showFrame(currentFrame - 1);
+        } else if (e.key === 'ArrowRight') {
+          if (playing) togglePlay();
+          showFrame(currentFrame + 1);
+        } else if (e.key === '1') {
+          showFrame(0);
+        } else if (e.key === '2') {
+          showFrame(34);
+        } else if (e.key === '3') {
+          showFrame(74);
+        } else if (e.key === '4') {
+          showFrame(118);
+        } else if (e.key === '5') {
+          showFrame(154);
+        } else if (e.key === 'f' || e.key === 'F') {
+          toggleFullscreen();
+        } else if (e.key === 'h' || e.key === 'H') {
+          hudEl.classList.toggle('hidden');
+          hintEl.classList.toggle('hidden');
+        }
+      });
+
+      requestAnimationFrame(buildNextBatch);
+    })();
+  </script>
+</body>
+</html>

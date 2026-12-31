@@ -1,0 +1,847 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Cenário Gótico Vitoriano — Pixel Art</title>
+<style>
+  * {
+    box-sizing: border-box;
+    user-select: none;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #0a050b;
+    font-family: 'Courier New', monospace;
+  }
+  canvas#stage {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    background: #14050c;
+  }
+  .fs-btn {
+    position: fixed;
+    right: 12px;
+    bottom: 12px;
+    z-index: 10;
+    background: rgba(17, 10, 24, 0.72);
+    color: #ffe58f;
+    border: 1px solid rgba(212, 175, 55, 0.65);
+    padding: 5px 10px;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: bold;
+    cursor: pointer;
+    opacity: 0.45;
+    transition: opacity 0.2s;
+  }
+  .fs-btn:hover {
+    opacity: 1;
+    background: rgba(42, 22, 54, 0.92);
+  }
+</style>
+</head>
+<body>
+
+  <canvas id="stage" width="640" height="360"></canvas>
+  <button class="fs-btn" id="fsBtn" title="Alternar Tela Cheia (F)">Tela Cheia [F]</button>
+
+<script>
+(() => {
+  'use strict';
+
+  const W = 640;
+  const H = 360;
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+
+  // =========================================================================
+  // 1. DADOS DE PLATAFORMAS E ESCADAS (PRONTOS PARA INTEGRAÇÃO COM O ANJO)
+  // =========================================================================
+  const FLOOR_Y = H - 24; // 336
+
+  // Plataformas compatíveis diretamente com o loop de colisão anterior:
+  // main: true = chão sólido | oneWay: true = permite subir por baixo (W) e descer (S)
+  const platforms = [
+    { x: 0,   y: FLOOR_Y, w: W,   h: 24, main: true,  oneWay: false }, // Chão principal com tapete
+
+    // Nível 1 — Sacadas inferiores e altar central
+    { x: 24,  y: 280,     w: 162, h: 10, main: false, oneWay: true },  // Sacada inferior esquerda
+    { x: 454, y: 280,     w: 162, h: 10, main: false, oneWay: true },  // Sacada inferior direita
+    { x: 266, y: 276,     w: 108, h: 10, main: false, oneWay: true },  // Altar / plataforma central
+
+    // Nível 2 — Galerias médias
+    { x: 80,  y: 216,     w: 146, h: 10, main: false, oneWay: true },  // Galeria esquerda
+    { x: 414, y: 216,     w: 146, h: 10, main: false, oneWay: true },  // Galeria direita
+
+    // Nível 3 — Ponte alta da catedral em ruínas
+    { x: 220, y: 152,     w: 200, h: 10, main: false, oneWay: true }   // Ponte central superior
+  ];
+
+  // Escadas conectando os níveis (pode subir andando/pulando e descer com S ou andando)
+  const stairs = [
+    // Chão <-> Sacadas inferiores
+    { xLeft: 186, yLeft: 280, xRight: 250, yRight: 336, steps: 7 },
+    { xLeft: 390, yLeft: 336, xRight: 454, yRight: 280, steps: 7 },
+
+    // Sacadas inferiores <-> Galerias médias
+    { xLeft: 48,  yLeft: 280, xRight: 108, yRight: 216, steps: 8 },
+    { xLeft: 532, yLeft: 216, xRight: 592, yRight: 280, steps: 8 },
+
+    // Galerias médias <-> Ponte central superior
+    { xLeft: 188, yLeft: 216, xRight: 242, yRight: 152, steps: 7 },
+    { xLeft: 398, yLeft: 152, xRight: 452, yRight: 216, steps: 7 }
+  ];
+
+  // =========================================================================
+  // 2. ELEMENTOS ANIMADOS DO CENÁRIO (NUVENS, TOCHAS, CORRENTES, PARTÍCULAS)
+  // =========================================================================
+  const PAL = {
+    stoneDark: '#17101f',
+    stoneMid:  '#261b33',
+    stoneLit:  '#392a4a',
+    stoneEdge: '#4d3b61',
+    goldDark:  '#694c1a',
+    goldMid:   '#b5892e',
+    goldLit:   '#f2ca63',
+    ironDark:  '#120d17',
+    ironMid:   '#2e2538',
+    carpetDark:'#4f0c18',
+    carpetMid: '#7d1527',
+    carpetLit: '#a82239',
+    bannerDark:'#450b16',
+    bannerMid: '#751325'
+  };
+
+  // Nuvens roxas passando em 2 camadas (sem lua)
+  const clouds = [];
+  for (let i = 0; i < 14; i++) {
+    const far = i < 7;
+    clouds.push({
+      x: (i * 115 + Math.random() * 45) % (W + 160) - 80,
+      y: far ? (16 + (i % 4) * 28) : (48 + (i % 4) * 34),
+      w: far ? (74 + (i % 3) * 24) : (96 + (i % 3) * 28),
+      h: far ? (18 + (i % 2) * 6) : (22 + (i % 2) * 8),
+      speed: far ? (6 + (i % 3) * 2) : (13 + (i % 3) * 3),
+      far,
+      seed: i * 17
+    });
+  }
+
+  // Tochas presas às colunas
+  const torches = [
+    { x: 47,  y: 238, phase: 0.2 },
+    { x: 47,  y: 122, phase: 1.7 },
+    { x: 187, y: 234, phase: 2.9 },
+    { x: 251, y: 294, phase: 0.9 },
+    { x: 229, y: 178, phase: 4.1 },
+    { x: 389, y: 294, phase: 3.3 },
+    { x: 411, y: 178, phase: 1.1 },
+    { x: 453, y: 234, phase: 5.0 },
+    { x: 593, y: 238, phase: 2.3 }
+  ];
+
+  // Correntes partidas e estandartes rasgados que balançam suavemente
+  const chains = [
+    { x: 118, y: 226, len: 26, phase: 0.4 },
+    { x: 204, y: 226, len: 18, phase: 1.9 },
+    { x: 292, y: 162, len: 24, phase: 2.8 },
+    { x: 356, y: 162, len: 30, phase: 0.9 },
+    { x: 438, y: 226, len: 20, phase: 4.0 },
+    { x: 522, y: 226, len: 28, phase: 3.1 }
+  ];
+
+  const banners = [
+    { x: 64,  y: 290, w: 12, h: 28, phase: 0.6 },
+    { x: 146, y: 290, w: 12, h: 24, phase: 2.1 },
+    { x: 482, y: 290, w: 12, h: 26, phase: 1.4 },
+    { x: 564, y: 290, w: 12, h: 30, phase: 3.5 }
+  ];
+
+  // Velas decorativas nos degraus / altares
+  const candles = [
+    { x: 274, y: 276, h: 6 }, { x: 280, y: 276, h: 4 },
+    { x: 360, y: 276, h: 5 }, { x: 365, y: 276, h: 7 },
+    { x: 232, y: 152, h: 6 }, { x: 406, y: 152, h: 5 }
+  ];
+
+  // Partículas que ficam pairando pelo cenário + fagulhas das tochas
+  const ambientParticles = [];
+  for (let i = 0; i < 65; i++) {
+    ambientParticles.push({
+      x: Math.random() * W,
+      y: Math.random() * (FLOOR_Y - 6),
+      vx: (Math.random() - 0.35) * 14,
+      vy: -4 - Math.random() * 10,
+      size: Math.random() < 0.28 ? 2 : 1,
+      phase: Math.random() * Math.PI * 2,
+      kind: i % 3 === 0 ? 'ember' : (i % 3 === 1 ? 'gold' : 'violet')
+    });
+  }
+
+  const torchSparks = [];
+
+  // =========================================================================
+  // 3. PRÉ-RENDERIZAÇÃO DA ARQUITETURA ESTÁTICA (PIXEL ART DETALHADA)
+  // =========================================================================
+  const farCanvas = document.createElement('canvas');
+  farCanvas.width = W;
+  farCanvas.height = H;
+  const fctx = farCanvas.getContext('2d');
+  fctx.imageSmoothingEnabled = false;
+
+  const archCanvas = document.createElement('canvas');
+  archCanvas.width = W;
+  archCanvas.height = H;
+  const actx = archCanvas.getContext('2d');
+  actx.imageSmoothingEnabled = false;
+
+  function px(g, x, y, col) {
+    g.fillStyle = col;
+    g.fillRect(Math.round(x), Math.round(y), 1, 1);
+  }
+  function rect(g, x, y, w, h, col) {
+    g.fillStyle = col;
+    g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  }
+
+  function buildFarRuins() {
+    const farCol = '#210815';
+    const farLit = '#380f22';
+
+    const drawSpire = (x, baseY, w, h, broken) => {
+      rect(fctx, x, baseY - h, w, h, farCol);
+      rect(fctx, x, baseY - h, 2, h, farLit);
+      if (!broken) {
+        for (let i = 0; i < w / 2; i++) {
+          rect(fctx, x + i, baseY - h - i * 2, w - i * 2, 2, farCol);
+        }
+      } else {
+        for (let i = 0; i < w; i += 3) {
+          const j = ((i * 7 + x) % 11) - 4;
+          rect(fctx, x + i, baseY - h + j, 3, 12, farCol);
+        }
+      }
+      if (w >= 18) {
+        fctx.clearRect(x + Math.floor(w / 2) - 2, baseY - Math.floor(h * 0.65), 4, 10);
+      }
+    };
+
+    drawSpire(58,  336, 26, 175, true);
+    drawSpire(108, 336, 18, 225, false);
+    drawSpire(142, 336, 22, 130, true);
+    drawSpire(480, 336, 24, 150, true);
+    drawSpire(522, 336, 18, 210, false);
+    drawSpire(560, 336, 28, 165, true);
+
+    rect(fctx, 165, 252, 95, 8, farCol);
+    rect(fctx, 385, 248, 95, 8, farCol);
+    for (let x = 175; x < 255; x += 24) {
+      rect(fctx, x, 260, 6, 76, farCol);
+    }
+    for (let x = 395; x < 475; x += 24) {
+      rect(fctx, x, 256, 6, 80, farCol);
+    }
+  }
+
+  function drawStoneMasonry(g, x, y, w, h, seed = 1) {
+    rect(g, x, y, w, h, PAL.stoneMid);
+    rect(g, x, y, w, 1, PAL.stoneLit);
+    const rowH = 8;
+    for (let ry = 0; ry < h; ry += rowH) {
+      rect(g, x, y + ry, w, 1, PAL.stoneDark);
+      const offset = ((ry / rowH) % 2) * 8;
+      for (let rx = offset; rx < w; rx += 16) {
+        rect(g, x + rx, y + ry, 1, Math.min(rowH, h - ry), PAL.stoneDark);
+        if (((rx * 3 + ry * 7 + seed) % 11) === 0) {
+          px(g, x + rx + 4, y + ry + 3, PAL.stoneLit);
+          px(g, x + rx + 5, y + ry + 4, PAL.stoneDark);
+        }
+      }
+    }
+  }
+
+  function drawBrokenArchway(g, cx, topY, spanW, height, brokenRight = false) {
+    const half = Math.floor(spanW / 2);
+    drawStoneMasonry(g, cx - half - 8, topY + 24, 8, height - 24, cx);
+    if (!brokenRight) {
+      drawStoneMasonry(g, cx + half, topY + 24, 8, height - 24, cx + 5);
+    } else {
+      drawStoneMasonry(g, cx + half, topY + 52, 8, height - 52, cx + 5);
+    }
+
+    const steps = 16;
+    for (let i = 0; i <= steps; i++) {
+      const f = i / steps;
+      const axL = cx - half + f * half;
+      const ayL = topY + 26 - Math.pow(f, 0.72) * 26;
+      rect(g, axL - 4, ayL - 3, 6, 6, PAL.stoneLit);
+      rect(g, axL - 3, ayL - 2, 4, 4, PAL.stoneDark);
+
+      if (!brokenRight || f < 0.45) {
+        const axR = cx + half - f * half;
+        rect(g, axR - 2, ayL - 3, 6, 6, PAL.stoneLit);
+        rect(g, axR - 1, ayL - 2, 4, 4, PAL.stoneDark);
+      }
+    }
+  }
+
+  function drawColumn(g, x, topY, bottomY, w, brokenTop = false, brokenRightSide = false) {
+    const h = bottomY - topY;
+    rect(g, x - 3, bottomY - 12, w + 6, 12, PAL.stoneDark);
+    rect(g, x - 2, bottomY - 11, w + 4, 10, PAL.stoneMid);
+    rect(g, x - 3, bottomY - 12, w + 6, 2, PAL.stoneEdge);
+    rect(g, x - 1, bottomY - 8, w + 2, 1, PAL.goldDark);
+
+    rect(g, x, topY + 10, w, h - 22, PAL.stoneMid);
+    rect(g, x, topY + 10, 2, h - 22, PAL.stoneLit);
+    rect(g, x + w - 2, topY + 10, 2, h - 22, PAL.stoneDark);
+    for (let fx = 4; fx < w - 3; fx += 4) {
+      rect(g, x + fx, topY + 12, 1, h - 26, PAL.stoneDark);
+      rect(g, x + fx + 1, topY + 12, 1, h - 26, PAL.stoneLit);
+    }
+
+    for (let cy = topY + 26; cy < bottomY - 24; cy += 28) {
+      rect(g, x + 2, cy, w - 5, 1, PAL.stoneDark);
+      if (brokenRightSide && ((cy + x) % 2 === 0)) {
+        g.clearRect(x + w - 4, cy - 2, 4, 5);
+        rect(g, x + w - 5, cy - 2, 1, 5, PAL.stoneDark);
+      }
+    }
+
+    if (brokenTop) {
+      for (let bx = 0; bx < w; bx += 2) {
+        const drop = ((bx * 5 + x) % 9);
+        rect(g, x + bx, topY + drop, 2, 12 - drop, PAL.stoneMid);
+        px(g, x + bx, topY + drop, PAL.stoneEdge);
+      }
+      rect(g, x + 1, topY + 12, Math.floor(w * 0.6), 2, PAL.goldMid);
+    } else {
+      rect(g, x - 3, topY, w + 6, 10, PAL.stoneMid);
+      rect(g, x - 4, topY, w + 8, 3, PAL.stoneEdge);
+      rect(g, x - 2, topY + 4, w + 4, 2, PAL.goldMid);
+      rect(g, x - 1, topY + 4, w + 2, 1, PAL.goldLit);
+      rect(g, x - 2, topY + 8, w + 4, 2, PAL.stoneDark);
+    }
+  }
+
+  function drawBrokenRoseWindow(g, cx, cy, r) {
+    const segs = 48;
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      if ((a > 0.3 && a < 1.1) || (a > 3.5 && a < 4.4)) continue;
+      const rx = cx + Math.cos(a) * r;
+      const ry = cy + Math.sin(a) * r;
+      rect(g, rx - 3, ry - 3, 6, 6, PAL.stoneDark);
+      rect(g, rx - 2, ry - 2, 4, 4, PAL.stoneLit);
+      if (i % 4 === 0) px(g, rx, ry, PAL.goldMid);
+    }
+
+    for (let s = 0; s < 8; s++) {
+      const a = (s / 8) * Math.PI * 2;
+      const maxLen = (s === 1 || s === 5) ? r * 0.48 : r - 3;
+      for (let d = 6; d < maxLen; d += 2) {
+        const sx = cx + Math.cos(a) * d;
+        const sy = cy + Math.sin(a) * d;
+        rect(g, sx - 1, sy - 1, 2, 2, PAL.stoneMid);
+      }
+    }
+
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const rx = cx + Math.cos(a) * 9;
+      const ry = cy + Math.sin(a) * 9;
+      rect(g, rx - 1, Math.round(ry) - 1, 3, 3, PAL.stoneLit);
+      px(g, rx, ry, PAL.goldDark);
+    }
+  }
+
+  function drawGothicPlatform(g, p) {
+    const { x, y, w, h } = p;
+    rect(g, x, y, w, h, PAL.stoneMid);
+    rect(g, x, y, w, 2, PAL.stoneEdge);
+    rect(g, x, y + 2, w, 1, PAL.goldMid);
+    rect(g, x + 2, y + 2, w - 4, 1, PAL.goldLit);
+    rect(g, x, y + h - 2, w, 2, PAL.stoneDark);
+
+    for (let bx = 8; bx < w - 6; bx += 14) {
+      rect(g, x + bx, y + 3, 1, h - 5, PAL.stoneDark);
+      if (((bx + x) % 28) === 0) {
+        px(g, x + bx + 3, y + 5, PAL.stoneLit);
+      }
+    }
+
+    g.clearRect(x, y + h - 3, 3, 3);
+    g.clearRect(x + w - 3, y + h - 3, 3, 3);
+    px(g, x + 2, y + h - 4, PAL.stoneDark);
+    px(g, x + w - 3, y + h - 4, PAL.stoneDark);
+
+    for (let ax = 12; ax < w - 16; ax += 36) {
+      const bx = x + ax;
+      const by = y + h;
+      rect(g, bx, by, 10, 2, PAL.ironMid);
+      rect(g, bx + 1, by + 2, 2, 8, PAL.ironDark);
+      rect(g, bx + 2, by + 2, 1, 6, PAL.ironMid);
+      rect(g, bx + 7, by + 2, 2, 5, PAL.ironDark);
+      px(g, bx + 4, by + 4, PAL.goldDark);
+      px(g, bx + 5, by + 5, PAL.goldMid);
+    }
+
+    const railTop = y - 9;
+    let skipToggle = false;
+    for (let rx = 6; rx < w - 8; rx += 8) {
+      if ((rx > w * 0.42 && rx < w * 0.62) || ((rx + x) % 48 === 0)) {
+        skipToggle = true;
+        continue;
+      }
+      if (!skipToggle) {
+        rect(g, x + rx - 8, railTop + 3, 9, 1, PAL.ironMid);
+      }
+      skipToggle = false;
+      const snapped = ((rx * 3 + y) % 19) === 0;
+      const spearH = snapped ? 5 : 9;
+      rect(g, x + rx, y - spearH, 2, spearH, PAL.ironDark);
+      rect(g, x + rx, y - spearH, 1, spearH, PAL.ironMid);
+      if (!snapped) {
+        px(g, x + rx, railTop - 1, PAL.goldMid);
+      }
+    }
+  }
+
+  function drawOrnateStaircase(g, st) {
+    const dx = st.xRight - st.xLeft;
+    const dy = st.yRight - st.yLeft;
+    const n = st.steps;
+
+    for (let i = 0; i < n; i++) {
+      const f0 = i / n;
+      const f1 = (i + 1) / n;
+      const sx = Math.round(st.xLeft + dx * f0);
+      const nextX = Math.round(st.xLeft + dx * f1);
+      const sw = Math.max(8, nextX - sx + 2);
+      const sy = Math.round(st.yLeft + dy * ((f0 + f1) * 0.5));
+
+      rect(g, sx, sy, sw, 5, PAL.stoneMid);
+      rect(g, sx, sy, sw, 1, PAL.stoneEdge);
+      rect(g, sx, sy + 4, sw, 1, PAL.stoneDark);
+
+      rect(g, sx + 1, sy, sw - 2, 2, PAL.carpetMid);
+      px(g, sx + 1, sy, PAL.goldLit);
+      px(g, sx + sw - 2, sy, PAL.goldLit);
+
+      if (i % 2 === 0 || i === n - 1) {
+        const postH = ((i + st.xLeft) % 7 === 0) ? 5 : 10;
+        rect(g, sx + Math.floor(sw / 2), sy - postH, 2, postH, PAL.ironDark);
+        rect(g, sx + Math.floor(sw / 2), sy - postH, 1, postH, PAL.ironMid);
+        if (postH === 10) px(g, sx + Math.floor(sw / 2), sy - postH - 1, PAL.goldMid);
+      }
+    }
+
+    const stepsLine = 28;
+    for (let i = 0; i <= stepsLine; i++) {
+      const f = i / stepsLine;
+      if (f > 0.48 && f < 0.58) continue;
+      const lx = Math.round(st.xLeft + dx * f);
+      const ly = Math.round(st.yLeft + dy * f - 10);
+      rect(g, lx, ly, 2, 2, PAL.ironMid);
+      px(g, lx, ly, PAL.goldDark);
+    }
+  }
+
+  function drawFloorAndCarpet(g) {
+    const y = FLOOR_Y;
+    drawStoneMasonry(g, 0, y, W, H - y, 77);
+    rect(g, 0, y, W, 2, PAL.stoneEdge);
+
+    const cLeft = 18;
+    const cRight = W - 18;
+    const cW = cRight - cLeft;
+
+    rect(g, cLeft, y - 1, cW, 2, PAL.goldMid);
+    rect(g, cLeft + 2, y - 1, cW - 4, 1, PAL.goldLit);
+    rect(g, cLeft, y + 1, cW, 6, PAL.carpetMid);
+    rect(g, cLeft, y + 7, cW, 2, PAL.goldDark);
+    rect(g, cLeft, y + 8, cW, 1, PAL.stoneDark);
+
+    for (let tx = cLeft + 8; tx < cRight - 8; tx += 12) {
+      rect(g, tx, y + 2, 4, 4, PAL.carpetDark);
+      px(g, tx + 1, y + 3, PAL.carpetLit);
+      px(g, tx + 2, y + 3, PAL.goldMid);
+      px(g, tx + 6, y + 2, PAL.carpetLit);
+      px(g, tx + 6, y + 5, PAL.carpetLit);
+    }
+
+    for (let fy = 0; fy < 7; fy += 2) {
+      rect(g, cLeft - 3, y + fy, 3, 1, PAL.goldMid);
+      rect(g, cRight, y + fy, 3, 1, PAL.goldMid);
+    }
+
+    const drawRubble = (rx, ry, count) => {
+      for (let i = 0; i < count; i++) {
+        const bw = 5 + ((i * 3) % 6);
+        const bh = 3 + ((i * 5) % 5);
+        const ox = rx + i * 5 - ((i % 2) * 2);
+        const oy = ry - bh + 2;
+        rect(g, ox, oy, bw, bh, PAL.stoneMid);
+        rect(g, ox, oy, bw, 1, PAL.stoneEdge);
+        rect(g, ox, oy + bh - 1, bw, 1, PAL.stoneDark);
+      }
+    };
+    drawRubble(10, y + 2, 5);
+    drawRubble(296, y + 2, 4);
+    drawRubble(594, y + 2, 5);
+  }
+
+  function buildStageArchitecture() {
+    buildFarRuins();
+
+    drawStoneMasonry(actx, 0, 86, 178, 250, 11);
+    actx.clearRect(110, 86, 68, 34);
+    actx.clearRect(142, 120, 36, 26);
+    actx.clearRect(0, 86, 24, 18);
+    actx.clearRect(76, 118, 34, 72);
+    for (let i = 0; i < 17; i++) {
+      actx.clearRect(76 + i, 102 + (17 - i), 34 - i * 2, 16);
+    }
+    drawBrokenArchway(actx, 93, 98, 36, 94, false);
+
+    drawStoneMasonry(actx, 462, 108, 178, 228, 29);
+    actx.clearRect(462, 108, 58, 38);
+    actx.clearRect(580, 108, 60, 42);
+    actx.clearRect(528, 134, 34, 68);
+    for (let i = 0; i < 17; i++) {
+      actx.clearRect(528 + i, 118 + (17 - i), 34 - i * 2, 16);
+    }
+    drawBrokenArchway(actx, 545, 114, 36, 90, true);
+
+    drawStoneMasonry(actx, 178, 286, 284, 50, 43);
+    actx.clearRect(274, 286, 92, 18);
+    for (let ax = 208; ax <= 432; ax += 56) {
+      if (ax > 260 && ax < 380) continue;
+      actx.clearRect(ax - 10, 298, 20, 38);
+      drawBrokenArchway(actx, ax, 288, 22, 48, false);
+    }
+
+    drawBrokenRoseWindow(actx, 320, 94, 42);
+    drawBrokenArchway(actx, 320, 32, 128, 86, true);
+
+    drawColumn(actx, 22,  66,  FLOOR_Y, 22, true,  false);
+    drawColumn(actx, 166, 114, FLOOR_Y, 20, true,  true);
+    drawColumn(actx, 232, 136, FLOOR_Y, 16, true,  false);
+    drawColumn(actx, 392, 128, FLOOR_Y, 16, true,  true);
+    drawColumn(actx, 454, 96,  FLOOR_Y, 20, false, false);
+    drawColumn(actx, 596, 138, FLOOR_Y, 22, true,  true);
+
+    for (const st of stairs) {
+      drawOrnateStaircase(actx, st);
+    }
+
+    for (const p of platforms) {
+      if (!p.main) drawGothicPlatform(actx, p);
+    }
+
+    drawFloorAndCarpet(actx);
+
+    for (const t of torches) {
+      rect(actx, t.x - 2, t.y + 4, 4, 6, PAL.ironDark);
+      rect(actx, t.x - 1, t.y + 4, 2, 5, PAL.ironMid);
+      rect(actx, t.x - 3, t.y + 2, 6, 3, PAL.ironDark);
+      rect(actx, t.x - 2, t.y + 2, 4, 2, PAL.goldDark);
+    }
+  }
+
+  buildStageArchitecture();
+
+  // =========================================================================
+  // 4. RENDERIZAÇÃO DO CÉU VERMELHO, NUVENS ROXAS, TOCHAS E PARTÍCULAS
+  // =========================================================================
+  let stageTime = 0;
+
+  function drawRedSky(g) {
+    const bands = [
+      { y: 0,   h: 54,  col: '#17040b' },
+      { y: 54,  h: 52,  col: '#2b0612' },
+      { y: 106, h: 56,  col: '#450a1a' },
+      { y: 162, h: 60,  col: '#631021' },
+      { y: 222, h: 58,  col: '#821728' },
+      { y: 280, h: 80,  col: '#9e212e' }
+    ];
+    for (const b of bands) {
+      rect(g, 0, b.y, W, b.h, b.col);
+    }
+
+    for (let i = 0; i < bands.length - 1; i++) {
+      const borderY = bands[i + 1].y;
+      const nextCol = bands[i + 1].col;
+      g.fillStyle = nextCol;
+      for (let x = 0; x < W; x += 4) {
+        g.fillRect(x, borderY - 2, 2, 1);
+        g.fillRect(x + 2, borderY - 1, 2, 1);
+      }
+    }
+  }
+
+  function drawPurpleClouds(g) {
+    for (const c of clouds) {
+      const cx = Math.round(c.x);
+      const cy = Math.round(c.y);
+      const bodyCol = c.far ? '#39184d' : '#532470';
+      const topCol  = c.far ? '#4c2166' : '#713494';
+      const rimCol  = c.far ? '#6e2854' : '#96376b';
+
+      rect(g, cx + 6, cy + 4, c.w - 12, c.h - 4, bodyCol);
+      rect(g, cx + 14, cy, c.w - 28, c.h - 2, topCol);
+      rect(g, cx, cy + 8, c.w, c.h - 10, bodyCol);
+      rect(g, cx + Math.floor(c.w * 0.22), cy - 4, Math.floor(c.w * 0.45), 6, topCol);
+
+      rect(g, cx + 4, cy + c.h - 3, c.w - 8, 2, rimCol);
+      rect(g, cx + 10, cy + c.h - 1, c.w - 22, 1, rimCol);
+    }
+  }
+
+  function drawSwayingProps(g) {
+    for (const b of banners) {
+      const sway = Math.round(Math.sin(stageTime * 2.1 + b.phase) * 2);
+      for (let row = 0; row < b.h; row += 2) {
+        const off = Math.round(sway * (row / b.h));
+        const trimBottom = row > b.h - 8;
+        const wNow = trimBottom ? Math.max(2, b.w - (row - (b.h - 8))) : b.w;
+        rect(g, b.x + off + Math.floor((b.w - wNow) / 2), b.y + row, wNow, 2, row % 4 === 0 ? PAL.bannerDark : PAL.bannerMid);
+        if (!trimBottom) {
+          px(g, b.x + off, b.y + row, PAL.goldDark);
+          px(g, b.x + off + wNow - 1, b.y + row, PAL.goldDark);
+        }
+      }
+      rect(g, b.x - 1, b.y, b.w + 2, 2, PAL.goldMid);
+    }
+
+    for (const ch of chains) {
+      const sway = Math.sin(stageTime * 2.5 + ch.phase) * 2.5;
+      for (let d = 0; d < ch.len; d += 3) {
+        const f = d / ch.len;
+        const cx = Math.round(ch.x + sway * f * f);
+        const cy = ch.y + d;
+        rect(g, cx, cy, 2, 2, (d / 3) % 2 === 0 ? PAL.ironMid : PAL.ironDark);
+      }
+    }
+  }
+
+  function drawTorchesAndCandles(g) {
+    for (const t of torches) {
+      const flick = Math.sin(stageTime * 15 + t.phase) * 0.5 + Math.cos(stageTime * 23 + t.phase) * 0.5;
+      const fh = 7 + Math.round(flick * 2.5);
+      const fx = t.x + Math.round(Math.sin(stageTime * 11 + t.phase) * 0.8);
+      const fy = t.y;
+
+      g.save();
+      g.globalAlpha = 0.14 + Math.max(0, flick) * 0.06;
+      g.fillStyle = '#ff7b29';
+      g.fillRect(t.x - 18, fy - 16, 36, 36);
+      g.globalAlpha = 0.18;
+      g.fillStyle = '#ffd66b';
+      g.fillRect(t.x - 10, fy - 10, 20, 22);
+      g.restore();
+
+      rect(g, fx - 3, fy - fh + 4, 6, fh - 2, '#e03c28');
+      rect(g, fx - 2, fy - fh + 2, 4, fh - 1, '#ff9838');
+      rect(g, fx - 1, fy - fh + 4, 2, Math.max(2, fh - 4), '#fff5ad');
+      px(g, fx, fy - fh, flick > 0 ? '#ff9838' : '#e03c28');
+      px(g, fx, fy - 1, '#ffffff');
+    }
+
+    for (const c of candles) {
+      rect(g, c.x, c.y - c.h, 2, c.h, '#e8dcc4');
+      const fl = Math.sin(stageTime * 18 + c.x) > 0 ? 1 : 0;
+      px(g, c.x, c.y - c.h - 2 - fl, '#ff9d3b');
+      px(g, c.x + 1, c.y - c.h - 1, '#fff8c7');
+    }
+  }
+
+  function updateStage(dt) {
+    stageTime += dt;
+
+    for (const c of clouds) {
+      c.x += c.speed * dt;
+      if (c.x > W + 30) {
+        c.x = -c.w - 30;
+      }
+    }
+
+    for (const t of torches) {
+      if (Math.random() < 0.18) {
+        torchSparks.push({
+          x: t.x + (Math.random() - 0.5) * 4,
+          y: t.y - 5,
+          vx: (Math.random() - 0.5) * 14,
+          vy: -18 - Math.random() * 20,
+          life: 0.45 + Math.random() * 0.4,
+          maxLife: 0.85,
+          color: Math.random() < 0.5 ? '#ffe07d' : '#ff6b3d'
+        });
+      }
+    }
+
+    for (let i = torchSparks.length - 1; i >= 0; i--) {
+      const s = torchSparks[i];
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.life -= dt;
+      if (s.life <= 0) torchSparks.splice(i, 1);
+    }
+
+    for (const pt of ambientParticles) {
+      pt.x += (pt.vx + Math.sin(stageTime * 1.4 + pt.phase) * 6) * dt;
+      pt.y += pt.vy * dt;
+      if (pt.y < -4) {
+        pt.y = FLOOR_Y - 4;
+        pt.x = Math.random() * W;
+      }
+      if (pt.x < -4) pt.x = W + 2;
+      if (pt.x > W + 4) pt.x = -2;
+    }
+  }
+
+  function renderStageBack(g) {
+    drawRedSky(g);
+    drawPurpleClouds(g);
+    g.drawImage(farCanvas, 0, 0);
+    g.drawImage(archCanvas, 0, 0);
+    drawSwayingProps(g);
+    drawTorchesAndCandles(g);
+  }
+
+  function renderStageFront(g) {
+    for (const s of torchSparks) {
+      g.save();
+      g.globalAlpha = Math.max(0, s.life / s.maxLife);
+      g.fillStyle = s.color;
+      g.fillRect(Math.round(s.x), Math.round(s.y), 1, 1);
+      g.restore();
+    }
+
+    for (const pt of ambientParticles) {
+      const pulse = 0.4 + 0.4 * Math.sin(stageTime * 3 + pt.phase);
+      g.save();
+      g.globalAlpha = pulse;
+      g.fillStyle = pt.kind === 'ember' ? '#ff6947' : (pt.kind === 'gold' ? '#ffe082' : '#c98aff');
+      g.fillRect(Math.round(pt.x), Math.round(pt.y), pt.size, pt.size);
+      g.restore();
+    }
+  }
+
+  // =========================================================================
+  // 5. HELPER DE FÍSICA PARA INTEGRAR ESCADAS + PLATAFORMAS COM O ANJO
+  // =========================================================================
+  function getStairSurfaceY(st, centerX) {
+    if (centerX < st.xLeft || centerX > st.xRight) return null;
+    const f = (centerX - st.xLeft) / (st.xRight - st.xLeft);
+    return st.yLeft + (st.yRight - st.yLeft) * f;
+  }
+
+  function resolveEntityMovement(ent, dt, wantDrop = false) {
+    const prevBottom = ent.y + ent.h;
+    ent.x = Math.max(6, Math.min(W - ent.w - 6, ent.x + ent.vx * dt));
+    ent.y += ent.vy * dt;
+    ent.onGround = false;
+
+    if (!wantDrop && ent.vy >= 0) {
+      const cx = ent.x + ent.w / 2;
+      for (const st of stairs) {
+        const sy = getStairSurfaceY(st, cx);
+        if (sy !== null && prevBottom <= sy + 7 && ent.y + ent.h >= sy - 1) {
+          ent.y = sy - ent.h;
+          ent.vy = 0;
+          ent.onGround = true;
+          if (typeof ent.jumpsLeft === 'number') ent.jumpsLeft = 2;
+          return;
+        }
+      }
+    }
+
+    for (const plat of platforms) {
+      if (plat.main) {
+        if (ent.y + ent.h >= plat.y) {
+          ent.y = plat.y - ent.h;
+          ent.vy = 0;
+          ent.onGround = true;
+          if (typeof ent.jumpsLeft === 'number') ent.jumpsLeft = 2;
+        }
+      } else if (
+        ent.vy >= 0 &&
+        !wantDrop &&
+        prevBottom <= plat.y + 4 &&
+        ent.y + ent.h >= plat.y &&
+        ent.x + ent.w > plat.x &&
+        ent.x < plat.x + plat.w
+      ) {
+        ent.y = plat.y - ent.h;
+        ent.vy = 0;
+        ent.onGround = true;
+        if (typeof ent.jumpsLeft === 'number') ent.jumpsLeft = 2;
+      }
+    }
+  }
+
+  window.GothicStage = {
+    W,
+    H,
+    FLOOR_Y,
+    platforms,
+    stairs,
+    torches,
+    update: updateStage,
+    renderBack: renderStageBack,
+    renderFront: renderStageFront,
+    render: (g) => {
+      renderStageBack(g);
+      renderStageFront(g);
+    },
+    resolveEntityMovement
+  };
+
+  // =========================================================================
+  // 6. TELA CHEIA REAL DO PC (OPCIONAL VIA BOTÃO OU TECLA F) & LOOP
+  // =========================================================================
+  const fsBtn = document.getElementById('fsBtn');
+  function toggleFullscreen() {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }
+  fsBtn.addEventListener('click', toggleFullscreen);
+  document.addEventListener('fullscreenchange', () => {
+    fsBtn.style.display = document.fullscreenElement ? 'none' : 'block';
+  });
+  window.addEventListener('keydown', e => {
+    if (e.key.toLowerCase() === 'f') toggleFullscreen();
+  });
+
+  let lastT = null;
+  function loop(now) {
+    if (lastT === null) lastT = now;
+    const dt = Math.max(0, Math.min(0.05, (now - lastT) / 1000));
+    lastT = now;
+
+    window.GothicStage.update(dt);
+    window.GothicStage.render(ctx);
+
+    requestAnimationFrame(loop);
+  }
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
